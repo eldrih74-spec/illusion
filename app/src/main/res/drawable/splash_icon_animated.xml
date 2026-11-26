@@ -1,0 +1,131 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Иллюзия — анимированная иконка сплэш-экрана (Android 12+), 1000 мс.
+     0–300 мс    линия воды расходится от центра
+     120–620 мс  пишется «И»
+     260–760 мс  проявляется отражение
+     700–1000 мс рябь по отражению -->
+<animated-vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt">
+
+    <aapt:attr name="android:drawable">
+        <vector
+            android:width="288dp"
+            android:height="288dp"
+            android:viewportWidth="108"
+            android:viewportHeight="108">
+            <path
+                android:name="line_left"
+                android:pathData="M54,55.6 L30,55.6"
+                android:strokeWidth="1.2"
+                android:strokeColor="#736FB7FF"
+                android:strokeLineCap="round"
+                android:trimPathEnd="0" />
+            <path
+                android:name="line_right"
+                android:pathData="M54,55.6 L78,55.6"
+                android:strokeWidth="1.2"
+                android:strokeColor="#736FB7FF"
+                android:strokeLineCap="round"
+                android:trimPathEnd="0" />
+            <path
+                android:name="letter"
+                android:pathData="M39.6 28.4 L39.6 52.4 L68.4 28.4 L68.4 52.4"
+                android:strokeWidth="6.4"
+                android:strokeColor="#FFEAF2FF"
+                android:strokeLineCap="round"
+                android:strokeLineJoin="round"
+                android:trimPathEnd="0" />
+            <group
+                android:name="reflection_group"
+                android:pivotX="54"
+                android:pivotY="55.6">
+                <path
+                    android:name="reflection"
+                    android:pathData="M39.6 82.8 L39.6 58.8 L68.4 82.8 L68.4 58.8"
+                    android:strokeWidth="6.4"
+                    android:strokeLineCap="round"
+                    android:strokeLineJoin="round"
+                    android:strokeAlpha="0"
+                    android:trimPathEnd="0">
+                    <aapt:attr name="android:strokeColor">
+                        <gradient
+                            android:type="linear"
+                            android:startX="0" android:startY="57.2"
+                            android:endX="0" android:endY="86"
+                            android:startColor="#CC6FB7FF"
+                            android:endColor="#006FB7FF" />
+                    </aapt:attr>
+                </path>
+            </group>
+        </vector>
+    </aapt:attr>
+
+    <target android:name="line_left">
+        <aapt:attr name="android:animation">
+            <objectAnimator
+                android:propertyName="trimPathEnd"
+                android:valueFrom="0" android:valueTo="1"
+                android:duration="300"
+                android:interpolator="@android:interpolator/fast_out_slow_in" />
+        </aapt:attr>
+    </target>
+    <target android:name="line_right">
+        <aapt:attr name="android:animation">
+            <objectAnimator
+                android:propertyName="trimPathEnd"
+                android:valueFrom="0" android:valueTo="1"
+                android:duration="300"
+                android:interpolator="@android:interpolator/fast_out_slow_in" />
+        </aapt:attr>
+    </target>
+    <target android:name="letter">
+        <aapt:attr name="android:animation">
+            <objectAnimator
+                android:propertyName="trimPathEnd"
+                android:valueFrom="0" android:valueTo="1"
+                android:startOffset="120"
+                android:duration="500"
+                android:interpolator="@android:interpolator/fast_out_slow_in" />
+        </aapt:attr>
+    </target>
+    <target android:name="reflection">
+        <aapt:attr name="android:animation">
+            <set android:ordering="together">
+                <objectAnimator
+                    android:propertyName="trimPathEnd"
+                    android:valueFrom="0" android:valueTo="1"
+                    android:startOffset="260"
+                    android:duration="500"
+                    android:interpolator="@android:interpolator/fast_out_slow_in" />
+                <objectAnimator
+                    android:propertyName="strokeAlpha"
+                    android:valueFrom="0" android:valueTo="1"
+                    android:startOffset="260"
+                    android:duration="400"
+                    android:interpolator="@android:interpolator/linear_out_slow_in" />
+            </set>
+        </aapt:attr>
+    </target>
+    <target android:name="reflection_group">
+        <aapt:attr name="android:animation">
+            <set android:ordering="sequentially">
+                <objectAnimator
+                    android:propertyName="scaleY"
+                    android:valueFrom="1" android:valueTo="0.9"
+                    android:startOffset="700"
+                    android:duration="120"
+                    android:interpolator="@android:interpolator/fast_out_slow_in" />
+                <objectAnimator
+                    android:propertyName="scaleY"
+                    android:valueFrom="0.9" android:valueTo="1.04"
+                    android:duration="100"
+                    android:interpolator="@android:interpolator/fast_out_slow_in" />
+                <objectAnimator
+                    android:propertyName="scaleY"
+                    android:valueFrom="1.04" android:valueTo="1"
+                    android:duration="80"
+                    android:interpolator="@android:interpolator/fast_out_slow_in" />
+            </set>
+        </aapt:attr>
+    </target>
+</animated-vector>

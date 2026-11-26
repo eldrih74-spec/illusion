@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Иконка в строке уведомлений: знак «Иллюзии» с отражением, белый силуэт -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="64"
+    android:viewportHeight="64"
+    android:translateX="0">
+    <group android:translateX="-22" android:translateY="-23.6">
+        <path
+            android:pathData="M39.6 28.4 L39.6 52.4 L68.4 28.4 L68.4 52.4"
+            android:strokeWidth="6.4"
+            android:strokeColor="#FFFFFFFF"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round" />
+        <path
+            android:pathData="M39.6 82.8 L39.6 58.8 L68.4 82.8 L68.4 58.8"
+            android:strokeWidth="6.4"
+            android:strokeColor="#80FFFFFF"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round" />
+    </group>
+</vector>

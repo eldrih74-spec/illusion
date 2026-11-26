@@ -1,0 +1,202 @@
+package com.illusion.messenger.ui
+
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Group
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.illusion.messenger.IllusionApp
+import com.illusion.messenger.data.ChatMessage
+import com.illusion.messenger.i18n.LocalStrings
+import com.illusion.messenger.i18n.Strings
+import com.illusion.messenger.theme.LocalAppTheme
+import kotlinx.coroutines.delay
+
+data class ChatItem(val id: String, val name: String, val isGroup: Boolean, val verified: Boolean,
+                    val disappearSec: Int, val online: Boolean)
+
+fun previewOf(m: ChatMessage?, s: Strings): String {
+    if (m == null) return ""
+    val app = IllusionApp.instance
+    val body = app.node.preview(m, s)
+    if (m.kind == com.illusion.messenger.data.MsgKind.CALL) return body
+    return when {
+        m.outgoing -> s["you"] + ": " + body
+        m.sender != null -> (app.store.peer(m.sender)?.name ?: "?") + ": " + body
+        else -> body
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun ChatListScreen(nav: Nav) {
+    val store = IllusionApp.instance.store
+    val s = LocalStrings.current
+    val t = LocalAppTheme.current
+    var searching by remember { mutableStateOf(false) }
+    var query by remember { mutableStateOf("") }
+    var toDelete by remember { mutableStateOf<ChatItem?>(null) }
+    var fabMenu by remember { mutableStateOf(false) }
+    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(Unit) { while (true) { delay(1000); now = System.currentTimeMillis() } }
+
+    val peerItems = store.peers
+        .filter { p -> p.contact || store.messages.any { it.peerId == p.id } }
+        .map { p -> ChatItem(p.id, p.name, false, p.verified, p.disappearSec, store.online[p.id] == true) }
+    val groupItems = store.groups.map { g -> ChatItem(g.id, g.name, true, false, g.disappearSec, false) }
+    val chats = (peerItems + groupItems)
+        .map { c -> c to store.messages.lastOrNull { it.peerId == c.id } }
+        .filter { query.isBlank() || it.first.name.contains(query, ignoreCase = true) }
+        .sortedByDescending { it.second?.ts ?: 0L }
+    val foundMessages = if (query.length < 2) emptyList() else store.messages
+        .filter { it.text.contains(query, true) || (it.fileName?.contains(query, true) == true) }
+        .sortedByDescending { it.ts }.take(50)
+
+    Box(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize()) {
+            TgTopBar(
+                title = s["app_name"],
+                actions = {
+                    IconButton(onClick = { searching = !searching; if (!searching) query = "" }) {
+                        Icon(if (searching) Icons.Filled.Close else Icons.Filled.Search, null, tint = Color.White)
+                    }
+                    IconButton(onClick = { nav.go(Screen.Settings) }) { Icon(Icons.Filled.Menu, null, tint = Color.White) }
+                }
+            )
+            if (searching) OutlinedTextField(
+                value = query, onValueChange = { query = it }, singleLine = true,
+                placeholder = { Text(s["search"]) },
+                modifier = Modifier.fillMaxWidth().padding(8.dp)
+            )
+            if (chats.isEmpty() && foundMessages.isEmpty()) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Text(if (query.isBlank()) s["no_chats"] else "—", color = Color(t.secondary), textAlign = TextAlign.Center)
+                }
+            } else LazyColumn(Modifier.fillMaxSize()) {
+                items(chats, key = { it.first.id }) { (p, last) ->
+                    val unread = store.unread[p.id] ?: 0
+                    val isTyping = (store.typing[p.id] ?: 0L) > now - 5000
+                    Row(
+                        Modifier.fillMaxWidth()
+                            .combinedClickable(onClick = { nav.go(Screen.Chat(p.id)) }, onLongClick = { toDelete = p })
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Avatar(p.name, p.id, 54.dp, p.online)
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text((if (p.isGroup) "👥 " else "") + p.name + if (p.verified) " ✔" else "", fontWeight = FontWeight.SemiBold, fontSize = 16.sp,
+                                    color = Color(t.text), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                                if (p.disappearSec > 0) Text("⏱ ", fontSize = 12.sp)
+                                if (last != null) Text(formatTime(last.ts), color = Color(t.secondary), fontSize = 13.sp)
+                            }
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    if (isTyping && p.isGroup) (store.typingWho[p.id] ?: "") + " " + s["typing"]
+                                    else if (isTyping) s["typing"] else if (store.keyWarnings.containsKey(p.id)) "⚠️" else previewOf(last, s),
+                                    color = Color(if (isTyping) t.accent else t.secondary), fontSize = 15.sp,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f)
+                                )
+                                if (unread > 0) Box(
+                                    Modifier.clip(CircleShape).background(Color(t.accent)).padding(horizontal = 7.dp, vertical = 2.dp)
+                                ) { Text("$unread", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold) }
+                            }
+                        }
+                    }
+                    HorizontalDivider(Modifier.padding(start = 76.dp), thickness = 0.5.dp, color = Color(t.secondary).copy(alpha = 0.2f))
+                }
+                if (foundMessages.isNotEmpty()) {
+                    item { SectionHeader(s["messages_found"]) }
+                    items(foundMessages, key = { "m_" + it.id }) { m ->
+                        val p = store.peer(m.peerId)
+                        Row(
+                            Modifier.fillMaxWidth().clickable { nav.go(Screen.Chat(m.peerId)) }.padding(horizontal = 16.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Avatar(p?.name ?: "?", m.peerId, 40.dp)
+                            Spacer(Modifier.width(12.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(p?.name ?: "?", fontWeight = FontWeight.SemiBold, color = Color(t.text), maxLines = 1)
+                                Text(previewOf(m, s), color = Color(t.secondary), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            }
+                            Text(formatTime(m.ts), color = Color(t.secondary), fontSize = 12.sp)
+                        }
+                    }
+                }
+            }
+        }
+        Box(Modifier.align(Alignment.BottomEnd).padding(18.dp)) {
+            FloatingActionButton(
+                onClick = { fabMenu = true },
+                containerColor = Color(t.accent),
+                shape = CircleShape
+            ) { Icon(Icons.Filled.Edit, null, tint = Color.White) }
+            DropdownMenu(expanded = fabMenu, onDismissRequest = { fabMenu = false }) {
+                DropdownMenuItem(text = { Text(s["new_chat"]) }, leadingIcon = { Icon(Icons.Filled.Person, null) },
+                    onClick = { fabMenu = false; nav.go(Screen.NewChat) })
+                DropdownMenuItem(text = { Text(s["new_group"]) }, leadingIcon = { Icon(Icons.Filled.Group, null) },
+                    onClick = { fabMenu = false; nav.go(Screen.NewGroup) })
+            }
+        }
+    }
+
+    toDelete?.let { p ->
+        AlertDialog(
+            onDismissRequest = { toDelete = null },
+            title = { Text(if (p.isGroup) s["leave_delete_group"] else s["delete_chat"]) },
+            text = { Text(p.name) },
+            confirmButton = { TextButton(onClick = {
+                if (p.isGroup) {
+                    if (store.group(p.id)?.left == false) IllusionApp.instance.node.leaveGroup(p.id)
+                    store.removeGroup(p.id)
+                } else store.removePeer(p.id)
+                toDelete = null
+            }) { Text(s["delete"], color = Color(0xFFE53935)) } },
+            dismissButton = { TextButton(onClick = { toDelete = null }) { Text(s["cancel"]) } }
+        )
+    }
+}

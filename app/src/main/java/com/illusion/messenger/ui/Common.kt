@@ -1,0 +1,197 @@
+package com.illusion.messenger.ui
+
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.widget.Toast
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.illusion.messenger.i18n.LocalStrings
+import com.illusion.messenger.theme.LocalAppTheme
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
+
+/** Шапка в стиле Telegram. */
+@Composable
+fun TgTopBar(
+    title: String,
+    subtitle: String? = null,
+    onBack: (() -> Unit)? = null,
+    leading: (@Composable () -> Unit)? = null,
+    actions: @Composable RowScope.() -> Unit = {}
+) {
+    val t = LocalAppTheme.current
+    Surface(color = Color(t.primary), shadowElevation = 4.dp) {
+        Row(
+            Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (onBack != null) IconButton(onClick = onBack) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null, tint = Color.White)
+            } else Spacer(Modifier.width(12.dp))
+            if (leading != null) { leading(); Spacer(Modifier.width(10.dp)) }
+            Column(Modifier.weight(1f)) {
+                Text(title, color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.SemiBold,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (subtitle != null) Text(subtitle, color = Color.White.copy(alpha = 0.7f), fontSize = 13.sp, maxLines = 1)
+            }
+            actions()
+        }
+    }
+}
+
+private val avatarPalette = listOf(
+    0xFFE17076, 0xFF7BC862, 0xFFE5CA77, 0xFF65AADD, 0xFFA695E7, 0xFFEE7AAE, 0xFF6EC9CB, 0xFFFAA774
+)
+
+fun avatarColor(id: String) = Color(avatarPalette[(id.hashCode() and 0x7fffffff) % avatarPalette.size])
+
+fun initials(name: String) = name.trim().split(" ").filter { it.isNotEmpty() }.take(2)
+    .joinToString("") { it.first().uppercase() }.ifEmpty { "?" }
+
+@Composable
+fun Avatar(name: String, id: String, size: Dp = 52.dp, online: Boolean = false) {
+    val t = LocalAppTheme.current
+    Box(Modifier.size(size)) {
+        Box(Modifier.fillMaxSize().clip(CircleShape).background(avatarColor(id)), contentAlignment = Alignment.Center) {
+            Text(initials(name), color = Color.White, fontWeight = FontWeight.Bold, fontSize = (size.value * 0.38f).sp)
+        }
+        if (online) Box(
+            Modifier.align(Alignment.BottomEnd).size(size * 0.3f).clip(CircleShape)
+                .background(Color(t.background)).padding(2.dp).clip(CircleShape).background(Color(0xFF4FCE5D))
+        )
+    }
+}
+
+@Composable
+fun SectionHeader(text: String) {
+    Text(text, color = Color(LocalAppTheme.current.accent), fontWeight = FontWeight.SemiBold, fontSize = 15.sp,
+        modifier = Modifier.padding(start = 16.dp, top = 18.dp, bottom = 6.dp, end = 16.dp))
+}
+
+@Composable
+fun SettingsItem(icon: ImageVector, title: String, subtitle: String? = null, onClick: () -> Unit) {
+    val t = LocalAppTheme.current
+    Row(
+        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(icon, contentDescription = null, tint = Color(t.secondary))
+        Spacer(Modifier.width(24.dp))
+        Column {
+            Text(title, color = Color(t.text), fontSize = 16.sp)
+            if (subtitle != null) Text(subtitle, color = Color(t.secondary), fontSize = 13.sp)
+        }
+    }
+}
+
+/** HSV-палитра + ввод HEX. */
+@Composable
+fun ColorPickerDialog(initial: Int, onDismiss: () -> Unit, onPick: (Int) -> Unit) {
+    val s = LocalStrings.current
+    val start = remember { FloatArray(3).also { android.graphics.Color.colorToHSV(initial, it) } }
+    var h by remember { mutableFloatStateOf(start[0].coerceIn(0f, 360f)) }
+    var sat by remember { mutableFloatStateOf(start[1]) }
+    var v by remember { mutableFloatStateOf(start[2]) }
+    val color = Color.hsv(h, sat, v)
+    var hex by remember { mutableStateOf(String.format("%06X", initial and 0xFFFFFF)) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        confirmButton = { TextButton(onClick = { onPick(color.toArgb()) }) { Text(s["save"]) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(s["cancel"]) } },
+        title = { Text(s["pick_color"]) },
+        text = {
+            Column {
+                Box(
+                    Modifier.fillMaxWidth().height(56.dp).clip(RoundedCornerShape(12.dp)).background(color)
+                        .border(1.dp, Color.Gray.copy(alpha = 0.4f), RoundedCornerShape(12.dp))
+                )
+                Spacer(Modifier.height(8.dp))
+                Text("H"); Slider(value = h, onValueChange = { h = it; hex = hexOf(h, sat, v) }, valueRange = 0f..360f)
+                Text("S"); Slider(value = sat, onValueChange = { sat = it; hex = hexOf(h, sat, v) })
+                Text("V"); Slider(value = v, onValueChange = { v = it; hex = hexOf(h, sat, v) })
+                OutlinedTextField(
+                    value = hex,
+                    onValueChange = { nv ->
+                        hex = nv.uppercase().filter { it in "0123456789ABCDEF" }.take(6)
+                        if (hex.length == 6) {
+                            val arr = FloatArray(3)
+                            android.graphics.Color.colorToHSV(android.graphics.Color.parseColor("#$hex"), arr)
+                            h = arr[0]; sat = arr[1]; v = arr[2]
+                        }
+                    },
+                    label = { Text("HEX") }, prefix = { Text("#") }, singleLine = true
+                )
+            }
+        }
+    )
+}
+
+private fun hexOf(h: Float, s: Float, v: Float) = String.format("%06X", Color.hsv(h, s, v).toArgb() and 0xFFFFFF)
+
+fun toast(ctx: Context, msg: String) = Toast.makeText(ctx, msg, Toast.LENGTH_SHORT).show()
+
+fun copyToClipboard(ctx: Context, text: String) {
+    (ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager)
+        .setPrimaryClip(ClipData.newPlainText("illusion", text))
+}
+
+fun readClipboard(ctx: Context): String =
+    (ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).primaryClip
+        ?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(ctx)?.toString() ?: ""
+
+fun formatTime(ts: Long): String {
+    val now = Calendar.getInstance()
+    val c = Calendar.getInstance().apply { timeInMillis = ts }
+    val sameDay = now.get(Calendar.YEAR) == c.get(Calendar.YEAR) && now.get(Calendar.DAY_OF_YEAR) == c.get(Calendar.DAY_OF_YEAR)
+    return SimpleDateFormat(if (sameDay) "HH:mm" else "dd.MM.yy", Locale.getDefault()).format(Date(ts))
+}
+
+fun formatDuration(ms: Long): String {
+    val sec = ms / 1000
+    return "%d:%02d".format(sec / 60, sec % 60)
+}

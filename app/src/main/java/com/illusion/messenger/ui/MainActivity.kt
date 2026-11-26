@@ -1,0 +1,172 @@
+package com.illusion.messenger.ui
+
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import android.animation.AnimatorSet
+import android.animation.ObjectAnimator
+import android.os.Bundle
+import android.view.View
+import android.view.WindowManager
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.Surface
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.core.animation.doOnEnd
+import androidx.core.content.ContextCompat
+import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
+import androidx.core.view.WindowCompat
+import com.illusion.messenger.IllusionApp
+import com.illusion.messenger.call.CallState
+import com.illusion.messenger.i18n.LocalStrings
+import com.illusion.messenger.i18n.Strings
+import com.illusion.messenger.notify.Notifier
+import com.illusion.messenger.service.IllusionService
+import com.illusion.messenger.theme.IllusionMaterialTheme
+
+sealed interface Screen {
+    data object Chats : Screen
+    data class Chat(val peerId: String) : Screen
+    data object NewChat : Screen
+    data object Settings : Screen
+    data object Themes : Screen
+    data class ThemeEdit(val id: String) : Screen
+    data object Languages : Screen
+    data class LangEdit(val code: String) : Screen
+    data object EmojiManager : Screen
+    data object StickerManager : Screen
+    data class Creator(val sticker: Boolean, val packId: String?) : Screen
+    data object NewGroup : Screen
+    data class GroupInfo(val id: String) : Screen
+}
+
+/** Простейшая навигация со стеком (живёт в Application → переживает поворот экрана). */
+class Nav {
+    val stack = mutableStateListOf<Screen>(Screen.Chats)
+    val top: Screen get() = stack.last()
+    fun go(s: Screen) { stack.add(s) }
+    fun replace(s: Screen) { stack[stack.lastIndex] = s }
+    fun back() { if (stack.size > 1) stack.removeAt(stack.lastIndex) }
+}
+
+class MainActivity : ComponentActivity() {
+    private val app get() = application as IllusionApp
+    private val notifPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        val splash = installSplashScreen()          // строго ДО super.onCreate()
+        super.onCreate(savedInstanceState)
+        // Android 12+: плавный уход заставки — знак «уходит под воду», экран гаснет
+        if (Build.VERSION.SDK_INT >= 31) {
+            splash.setOnExitAnimationListener { provider ->
+                val icon = provider.iconView
+                val root = provider.view
+                AnimatorSet().apply {
+                    playTogether(
+                        ObjectAnimator.ofFloat(icon, View.TRANSLATION_Y, 0f, icon.height * 0.12f),
+                        ObjectAnimator.ofFloat(icon, View.ALPHA, 1f, 0f),
+                        ObjectAnimator.ofFloat(root, View.ALPHA, 1f, 0f)
+                    )
+                    duration = 280L
+                    doOnEnd { provider.remove() }
+                    start()
+                }
+            }
+        }
+        if (Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            notifPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+        if (IllusionService.enabled(this)) IllusionService.start(this)
+        handleIntent(intent)
+
+        setContent {
+            val theme = app.themes.current
+            val lang = app.langs.current
+            val strings = remember(lang) { Strings(lang.strings) }
+            val nav = app.nav
+            val lock = app.lock
+            val calls = app.calls
+
+            SideEffect {
+                window.statusBarColor = theme.primary
+                window.navigationBarColor = theme.background
+                WindowCompat.getInsetsController(window, window.decorView).apply {
+                    isAppearanceLightStatusBars = false
+                    isAppearanceLightNavigationBars = !theme.dark
+                }
+                if (lock.secure) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                else window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                // Входящий звонок показываем поверх экрана блокировки
+                val ringing = calls.state != CallState.IDLE
+                if (Build.VERSION.SDK_INT >= 27) { setShowWhenLocked(ringing); setTurnScreenOn(ringing) }
+                if (ringing) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            }
+
+            IllusionMaterialTheme(theme) {
+                CompositionLocalProvider(LocalStrings provides strings) {
+                    if (calls.state != CallState.IDLE) {
+                        CallScreen()
+                    } else if (lock.locked) {
+                        LockScreen()
+                    } else {
+                        BackHandler(enabled = nav.stack.size > 1) { nav.back() }
+                        Surface(Modifier.fillMaxSize(), color = Color(theme.background)) {
+                            when (val sc = nav.top) {
+                                Screen.Chats -> ChatListScreen(nav)
+                                is Screen.Chat -> key(sc.peerId) { ChatScreen(nav, sc.peerId) }
+                                Screen.NewChat -> NewChatScreen(nav)
+                                Screen.Settings -> SettingsScreen(nav)
+                                Screen.Themes -> ThemesScreen(nav)
+                                is Screen.ThemeEdit -> key(sc.id) { ThemeEditScreen(nav, sc.id) }
+                                Screen.Languages -> LanguagesScreen(nav)
+                                is Screen.LangEdit -> key(sc.code) { LangEditScreen(nav, sc.code) }
+                                Screen.EmojiManager -> EmojiManagerScreen(nav)
+                                Screen.StickerManager -> StickerManagerScreen(nav)
+                                is Screen.Creator -> key(sc) { CreatorScreen(nav, sc.sticker, sc.packId) }
+                                Screen.NewGroup -> NewGroupScreen(nav)
+                                is Screen.GroupInfo -> key(sc.id) { GroupInfoScreen(nav, sc.id) }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handleIntent(intent)
+    }
+
+    /** Нажали на уведомление → открываем нужный чат. */
+    private fun handleIntent(i: Intent?) {
+        val pid = i?.getStringExtra(Notifier.EXTRA_PEER) ?: return
+        i.removeExtra(Notifier.EXTRA_PEER)
+        val nav = app.nav
+        if ((nav.top as? Screen.Chat)?.peerId != pid) nav.go(Screen.Chat(pid))
+    }
+
+    override fun onStart() {
+        super.onStart()
+        app.store.appForeground = true
+        app.lock.onForeground()
+    }
+
+    override fun onStop() {
+        app.store.appForeground = false
+        app.lock.onBackground()
+        super.onStop()
+    }
+}

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Основная тема окна. Внешний вид экранов задаёт Compose (свои темы «Иллюзии»). -->
+    <style name="Theme.Illusion" parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/illusion_night</item>
+    </style>
+</resources>

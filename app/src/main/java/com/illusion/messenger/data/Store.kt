@@ -1,0 +1,360 @@
+package com.illusion.messenger.data
+
+import android.content.Context
+import android.os.Handler
+import android.os.Looper
+import android.util.Log
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.util.UUID
+import java.util.concurrent.Executors
+
+/** Локальное хранилище: всё лежит только на устройстве (P2P — серверов нет). */
+class Store(context: Context) {
+    private val prefs = context.getSharedPreferences("illusion", Context.MODE_PRIVATE)
+    private val main = Handler(Looper.getMainLooper())
+    private val writer = Executors.newSingleThreadExecutor()
+    private val dbFile = File(context.filesDir, "data.json")
+    val mediaDir = File(context.filesDir, "media").apply { mkdirs() }
+
+    /** true во время восстановления из бэкапа — запись на диск запрещена. */
+    @Volatile var frozen = false
+
+    val myId: String = prefs.getString("id", null)
+        ?: UUID.randomUUID().toString().also { prefs.edit().putString("id", it).apply() }
+
+    var myName by mutableStateOf(prefs.getString("name", null) ?: "User-${myId.take(4)}")
+        private set
+
+    val peers = mutableStateListOf<Peer>()
+    val messages = mutableStateListOf<ChatMessage>()
+    val emojis = mutableStateListOf<CustomEmoji>()
+    val packs = mutableStateListOf<StickerPack>()
+    val online = mutableStateMapOf<String, Boolean>()
+    val unread = mutableStateMapOf<String, Int>()
+    val typing = mutableStateMapOf<String, Long>()          // chatId -> когда пришло «печатает»
+    val typingWho = mutableStateMapOf<String, String>()     // chatId -> кто печатает (для групп)
+    val groups = mutableStateListOf<Group>()
+    /** Удалённые сообщения и группы — чтобы пересыльщики не «воскрешали» их. */
+    private val tombstones = java.util.Collections.synchronizedSet(LinkedHashSet<String>())
+    val keyWarnings = mutableStateMapOf<String, String>()   // peerId -> новый (непринятый) ключ
+
+    var activeChat by mutableStateOf<String?>(null)
+    var appForeground by mutableStateOf(false)
+
+    private val purgeTask = object : Runnable {
+        override fun run() { purgeExpired(); main.postDelayed(this, 5000) }
+    }
+
+    init {
+        load()
+        main.post(purgeTask)
+    }
+
+    /** Все изменения состояния — только в главном потоке. */
+    fun ui(block: () -> Unit) {
+        if (Looper.myLooper() == Looper.getMainLooper()) block() else main.post(block)
+    }
+
+    fun setName(n: String) = ui {
+        myName = n.ifBlank { myName }
+        prefs.edit().putString("name", myName).apply()
+    }
+
+    // ---------- Собеседники ----------
+    fun peer(id: String): Peer? = peers.toList().firstOrNull { it.id == id }
+
+    /** Создать или обновить собеседника; null-поля не трогаются. ik ставится, только если ключа ещё нет. */
+    fun touchPeer(id: String, name: String?, host: String?, port: Int?, ik: String? = null, contact: Boolean = true) = ui {
+        if (id == myId) return@ui
+        val i = peers.indexOfFirst { it.id == id }
+        if (i >= 0) {
+            val p = peers[i]
+            peers[i] = p.copy(name = name ?: p.name, host = host ?: p.host, port = port ?: p.port,
+                identityKey = p.identityKey ?: ik, contact = p.contact || contact)
+        } else peers.add(Peer(id, name ?: "?", host, port ?: 47474, ik, contact = contact))
+        save()
+    }
+
+    // ---------- Группы ----------
+    fun isGroup(id: String) = id.startsWith("g:")
+    fun group(id: String): Group? = groups.toList().firstOrNull { it.id == id }
+    fun upsertGroup(g: Group) = ui {
+        val i = groups.indexOfFirst { it.id == g.id }
+        if (i >= 0) groups[i] = g else groups.add(g)
+        save()
+    }
+    fun updateGroup(id: String, f: (Group) -> Group) = ui {
+        val i = groups.indexOfFirst { it.id == id }
+        if (i >= 0) { groups[i] = f(groups[i]); save() }
+    }
+    fun removeGroup(id: String) = ui {
+        bury(id)
+        messages.filter { it.peerId == id }.forEach { bury(it.id) }
+        messages.filter { it.peerId == id }.forEach { m -> m.file?.let { media(it).delete() } }
+        messages.removeAll { it.peerId == id }
+        groups.removeAll { it.id == id }
+        unread.remove(id)
+        save()
+    }
+    /** Имя для чата (собеседник или группа). */
+    fun chatName(id: String): String = group(id)?.name ?: peer(id)?.name ?: "?"
+    fun removePendingTo(msgId: String, pid: String) = ui {
+        val i = messages.indexOfFirst { it.id == msgId }
+        if (i >= 0 && pid in messages[i].pendingTo) {
+            messages[i] = messages[i].copy(pendingTo = messages[i].pendingTo - pid); save()
+        }
+    }
+
+    fun updatePeer(id: String, f: (Peer) -> Peer) = ui {
+        val i = peers.indexOfFirst { it.id == id }
+        if (i >= 0) { peers[i] = f(peers[i]); save() }
+    }
+
+    /** Пользователь согласился с новым ключом собеседника. */
+    fun acceptNewKey(id: String) = ui {
+        val k = keyWarnings.remove(id) ?: return@ui
+        updatePeer(id) { it.copy(identityKey = k, verified = false) }
+    }
+
+    fun removePeer(id: String) = ui {
+        messages.filter { it.peerId == id }.forEach { m -> m.file?.let { media(it).delete() } }
+        peers.removeAll { it.id == id }
+        messages.removeAll { it.peerId == id }
+        unread.remove(id)
+        keyWarnings.remove(id)
+        save()
+    }
+
+    fun setOnline(id: String, v: Boolean) = ui { online[id] = v }
+    fun incUnread(id: String) = ui { unread[id] = (unread[id] ?: 0) + 1 }
+    fun clearUnread(id: String) = ui { unread.remove(id) }
+
+    // ---------- Сообщения ----------
+    fun hasMessage(id: String) = messages.toList().any { it.id == id }
+    fun isTombstoned(id: String) = id in tombstones
+    /** Сообщение уже есть или было удалено. */
+    fun knows(id: String) = isTombstoned(id) || hasMessage(id)
+    private fun bury(id: String) {
+        tombstones.add(id)
+        synchronized(tombstones) { while (tombstones.size > 5000) tombstones.remove(tombstones.first()) }
+    }
+
+    /** Эти участники уже получили сообщение. Своё сообщение получает ✓✓, когда получили все. */
+    fun markHave(id: String, who: Collection<String>) = ui {
+        val i = messages.indexOfFirst { it.id == id }
+        if (i < 0) return@ui
+        val m = messages[i]
+        val left = m.pendingTo - who.toSet()
+        if (left.size == m.pendingTo.size) return@ui
+        messages[i] = m.copy(pendingTo = left,
+            status = if (m.outgoing && left.isEmpty()) maxOf(m.status, MsgStatus.DELIVERED) else m.status)
+        save()
+    }
+
+    fun setSig(id: String, sig: String) = ui { modify(id) { it.copy(sig = sig) } }
+    fun message(id: String): ChatMessage? = messages.toList().firstOrNull { it.id == id }
+
+    fun addMessage(m: ChatMessage) = ui {
+        if (messages.none { it.id == m.id }) { messages.add(m); save() }
+    }
+
+    private fun modify(id: String, f: (ChatMessage) -> ChatMessage) {
+        val i = messages.indexOfFirst { it.id == id }
+        if (i >= 0) { messages[i] = f(messages[i]); save() }
+    }
+
+    fun updateStatus(id: String, status: Int) = ui {
+        val i = messages.indexOfFirst { it.id == id }
+        if (i >= 0 && messages[i].status < status) { messages[i] = messages[i].copy(status = status); save() }
+    }
+
+    fun markRead(ids: Collection<String>) = ui {
+        val set = ids.toSet()
+        var changed = false
+        for (i in messages.indices) {
+            if (messages[i].id in set && messages[i].status < MsgStatus.READ) {
+                messages[i] = messages[i].copy(status = MsgStatus.READ); changed = true
+            }
+        }
+        if (changed) save()
+    }
+
+    fun setReaction(id: String, who: String, emoji: String?) = ui {
+        modify(id) { m ->
+            val r = m.reactions.toMutableMap()
+            if (emoji.isNullOrEmpty()) r.remove(who) else r[who] = emoji
+            m.copy(reactions = r)
+        }
+    }
+
+    fun editMessage(id: String, text: String) = ui {
+        modify(id) { it.copy(text = text, edited = true, origText = it.origText ?: it.text) }
+    }
+
+    fun deleteMessage(id: String) = ui {
+        bury(id)
+        messages.firstOrNull { it.id == id }?.file?.let { media(it).delete() }
+        messages.removeAll { it.id == id }
+        save()
+    }
+
+    private fun purgeExpired() {
+        val now = System.currentTimeMillis()
+        val dead = messages.filter { it.expiresAt in 1L..now }
+        if (dead.isEmpty()) return
+        dead.forEach { m -> m.file?.let { media(it).delete() } }
+        val ids = dead.map { it.id }.toSet()
+        ids.forEach { bury(it) }
+        messages.removeAll { it.id in ids }
+        save()
+    }
+
+    // ---------- Медиа ----------
+    fun saveMedia(bytes: ByteArray, ext: String): String {
+        val safe = ext.filter { it.isLetterOrDigit() }.take(8).lowercase().ifBlank { "bin" }
+        val name = "${UUID.randomUUID()}.$safe"
+        File(mediaDir, name).writeBytes(bytes)
+        return name
+    }
+    fun media(name: String) = File(mediaDir, name)
+
+    // ---------- Смайлики ----------
+    fun addEmoji(code: String, file: String) = ui {
+        emojis.removeAll { it.code == code }
+        emojis.add(CustomEmoji(code, file)); save()
+    }
+    fun importEmojiIfMissing(code: String, bytes: ByteArray) {
+        if (emojis.toList().any { it.code == code }) return
+        val f = saveMedia(bytes, "png")
+        ui { if (emojis.none { it.code == code }) { emojis.add(CustomEmoji(code, f)); save() } }
+    }
+    fun removeEmoji(code: String) = ui { emojis.removeAll { it.code == code }; save() }
+
+    // ---------- Стикеры ----------
+    fun createPack(name: String): String {
+        val id = UUID.randomUUID().toString()
+        ui { packs.add(StickerPack(id, name, emptyList())); save() }
+        return id
+    }
+    fun deletePack(id: String) = ui { packs.removeAll { it.id == id }; save() }
+    fun addSticker(packId: String, file: String) = ui {
+        val i = packs.indexOfFirst { it.id == packId }
+        if (i >= 0) {
+            packs[i] = packs[i].copy(stickers = packs[i].stickers + Sticker(UUID.randomUUID().toString(), file))
+            save()
+        }
+    }
+    fun removeSticker(packId: String, stickerId: String) = ui {
+        val i = packs.indexOfFirst { it.id == packId }
+        if (i >= 0) { packs[i] = packs[i].copy(stickers = packs[i].stickers.filter { it.id != stickerId }); save() }
+    }
+    /** Сохранить чужой стикер из чата в свой набор. */
+    fun saveReceivedSticker(file: String, packName: String) = ui {
+        val src = media(file)
+        if (!src.exists()) return@ui
+        val pack = packs.firstOrNull { it.name == packName }
+            ?: StickerPack(UUID.randomUUID().toString(), packName, emptyList()).also { packs.add(it) }
+        val copy = saveMedia(src.readBytes(), file.substringAfterLast('.', "webp"))
+        val i = packs.indexOfFirst { it.id == pack.id }
+        packs[i] = packs[i].copy(stickers = packs[i].stickers + Sticker(UUID.randomUUID().toString(), copy))
+        save()
+    }
+
+    // ---------- Сохранение на диск ----------
+    /** Дождаться, пока все отложенные записи попадут на диск (вызывать НЕ из главного потока). */
+    fun flush() { writer.submit {}.get() }
+
+    private fun save() {
+        if (frozen) return
+        val o = JSONObject().put("schema", 4)
+        o.put("peers", JSONArray().apply {
+            peers.forEach {
+                put(JSONObject().put("id", it.id).put("name", it.name).put("host", it.host ?: "").put("port", it.port)
+                    .put("ik", it.identityKey ?: "").put("ver", it.verified).put("dis", it.disappearSec).put("ct", it.contact))
+            }
+        })
+        o.put("messages", JSONArray().apply {
+            messages.forEach { m ->
+                put(JSONObject().put("id", m.id).put("peer", m.peerId).put("out", m.outgoing).put("kind", m.kind.name)
+                    .put("text", m.text).put("file", m.file ?: "").put("ts", m.ts).put("st", m.status)
+                    .put("fname", m.fileName ?: "").put("reply", m.replyTo ?: "")
+                    .put("reacts", JSONObject(m.reactions)).put("edited", m.edited).put("exp", m.expiresAt)
+                    .put("sender", m.sender ?: "").put("pto", JSONArray(m.pendingTo))
+                    .put("sig", m.sig ?: "").put("ttl", m.ttlSec).put("otext", m.origText ?: ""))
+            }
+        })
+        o.put("groups", JSONArray().apply {
+            groups.forEach { g ->
+                put(JSONObject().put("id", g.id).put("name", g.name).put("owner", g.owner)
+                    .put("members", JSONArray(g.members)).put("dis", g.disappearSec).put("left", g.left))
+            }
+        })
+        o.put("tomb", JSONArray(synchronized(tombstones) { tombstones.toList() }))
+        o.put("emojis", JSONArray().apply { emojis.forEach { put(JSONObject().put("code", it.code).put("file", it.file)) } })
+        o.put("packs", JSONArray().apply {
+            packs.forEach { p ->
+                put(JSONObject().put("id", p.id).put("name", p.name).put("stickers", JSONArray().apply {
+                    p.stickers.forEach { s -> put(JSONObject().put("id", s.id).put("file", s.file)) }
+                }))
+            }
+        })
+        val text = o.toString()
+        writer.execute {
+            if (frozen) return@execute
+            try {
+                val tmp = File(dbFile.path + ".tmp")
+                tmp.writeText(text)
+                if (!tmp.renameTo(dbFile)) { dbFile.writeText(text); tmp.delete() }
+            } catch (e: Exception) { Log.e("Store", "save failed", e) }
+        }
+    }
+
+    private fun JSONArray?.objects(): List<JSONObject> =
+        if (this == null) emptyList() else (0 until length()).map { getJSONObject(it) }
+
+    private fun JSONArray?.strings(): List<String> =
+        if (this == null) emptyList() else (0 until length()).map { getString(it) }
+
+    private fun load() {
+        if (!dbFile.exists()) return
+        try {
+            val o = JSONObject(dbFile.readText())
+            o.optJSONArray("peers").objects().forEach {
+                peers.add(Peer(it.getString("id"), it.optString("name", "?"), it.optString("host").ifEmpty { null },
+                    it.optInt("port", 47474), it.optString("ik").ifEmpty { null }, it.optBoolean("ver"), it.optInt("dis"),
+                    it.optBoolean("ct", true)))
+            }
+            o.optJSONArray("messages").objects().forEach {
+                val r = it.optJSONObject("reacts")
+                val reacts = HashMap<String, String>()
+                r?.keys()?.forEach { k -> reacts[k] = r.getString(k) }
+                messages.add(ChatMessage(
+                    it.getString("id"), it.getString("peer"), it.optBoolean("out"),
+                    runCatching { MsgKind.valueOf(it.getString("kind")) }.getOrDefault(MsgKind.TEXT),
+                    it.optString("text"), it.optString("file").ifEmpty { null }, it.optLong("ts"), it.optInt("st"),
+                    it.optString("fname").ifEmpty { null }, it.optString("reply").ifEmpty { null },
+                    reacts, it.optBoolean("edited"), it.optLong("exp"),
+                    it.optString("sender").ifEmpty { null }, it.optJSONArray("pto").strings(),
+                    it.optString("sig").ifEmpty { null }, it.optInt("ttl"), it.optString("otext").ifEmpty { null }
+                ))
+            }
+            o.optJSONArray("groups").objects().forEach { g ->
+                groups.add(Group(g.getString("id"), g.optString("name"), g.optString("owner"),
+                    g.optJSONArray("members").strings(), g.optInt("dis"), g.optBoolean("left")))
+            }
+            tombstones.addAll(o.optJSONArray("tomb").strings())
+            o.optJSONArray("emojis").objects().forEach { emojis.add(CustomEmoji(it.getString("code"), it.getString("file"))) }
+            o.optJSONArray("packs").objects().forEach { p ->
+                packs.add(StickerPack(p.getString("id"), p.optString("name"),
+                    p.optJSONArray("stickers").objects().map { Sticker(it.getString("id"), it.getString("file")) }))
+            }
+        } catch (e: Exception) { Log.e("Store", "load failed", e) }
+    }
+}

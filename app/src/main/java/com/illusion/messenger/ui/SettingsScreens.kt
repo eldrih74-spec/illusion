@@ -1,0 +1,554 @@
+package com.illusion.messenger.ui
+
+import android.content.Intent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.filled.Backup
+import androidx.compose.material.icons.filled.BatteryAlert
+import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.Password
+import androidx.compose.material.icons.filled.Public
+import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material.icons.filled.Restore
+import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material.icons.filled.Wallpaper
+import androidx.compose.material3.Slider
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import com.illusion.messenger.backup.Backup
+import com.illusion.messenger.media.Images
+import com.illusion.messenger.service.IllusionService
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import android.net.Uri
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Collections
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.ContentPaste
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.EmojiEmotions
+import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.SystemUpdate
+import androidx.compose.material.icons.filled.Wifi
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.illusion.messenger.BuildConfig
+import com.illusion.messenger.IllusionApp
+import com.illusion.messenger.i18n.BaseStrings
+import com.illusion.messenger.i18n.Lang
+import com.illusion.messenger.i18n.LocalStrings
+import com.illusion.messenger.p2p.P2PNode
+import com.illusion.messenger.theme.IllusionTheme
+import com.illusion.messenger.theme.LocalAppTheme
+import com.illusion.messenger.update.UpdateChecker
+import com.illusion.messenger.update.UpdateResult
+import kotlinx.coroutines.launch
+import java.util.UUID
+
+// ============================== Настройки ==============================
+@Composable
+fun SettingsScreen(nav: Nav) {
+    val app = IllusionApp.instance
+    val store = app.store
+    val s = LocalStrings.current
+    val t = LocalAppTheme.current
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var name by remember { mutableStateOf(store.myName) }
+    var checking by remember { mutableStateOf(false) }
+    var update by remember { mutableStateOf<UpdateResult.Available?>(null) }
+    var bg by remember { mutableStateOf(IllusionService.enabled(ctx)) }
+    var pinDialog by remember { mutableStateOf(false) }
+    var backupMode by remember { mutableStateOf<String?>(null) }   // "export" | "import"
+    var backupUri by remember { mutableStateOf<Uri?>(null) }
+
+    val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
+        if (uri != null) { backupUri = uri; backupMode = "export" }
+    }
+    val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) { backupUri = uri; backupMode = "import" }
+    }
+    val wpLauncher = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) scope.launch {
+            val b = withContext(Dispatchers.IO) { Images.compressPhoto(ctx, uri, 1920) }
+            if (b != null) app.themes.setWallpaper(b) else toast(ctx, s["photo_failed"])
+        }
+    }
+
+    Column(Modifier.fillMaxSize()) {
+        TgTopBar(s["settings"], onBack = { nav.back() })
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+            Row(Modifier.fillMaxWidth().background(Color(t.primary)).padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Avatar(store.myName, store.myId, 64.dp)
+                Spacer(Modifier.width(14.dp))
+                Column {
+                    Text(store.myName, color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+                    Text("ID: ${store.myId.take(8)}", color = Color.White.copy(alpha = 0.7f), fontSize = 13.sp)
+                }
+            }
+            SectionHeader(s["profile"])
+            Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                OutlinedTextField(name, { name = it.take(40) }, label = { Text(s["my_name"]) }, singleLine = true, modifier = Modifier.weight(1f))
+                IconButton(onClick = { store.setName(name.trim()); app.node.broadcastName(); toast(ctx, s["save"] + " ✓") }) {
+                    Icon(Icons.Filled.Check, null, tint = Color(t.accent))
+                }
+            }
+            SectionHeader(s["network"])
+            SettingsItem(Icons.Filled.Wifi, s["my_address"],
+                app.node.myAddresses().joinToString(", ") { "$it:${P2PNode.PORT}" }.ifEmpty { s["no_network"] }) {}
+
+            var stun by remember { mutableStateOf(app.calls.useStun) }
+            SwitchItem(Icons.Filled.Public, s["stun"], s["stun_hint"], stun) { v -> stun = v; app.calls.useStun = v }
+            var relay by remember { mutableStateOf(app.node.relayEnabled) }
+            SwitchItem(Icons.Filled.Groups, s["relay"], s["relay_hint"], relay) { v -> relay = v; app.node.relayEnabled = v }
+
+            SectionHeader(s["notifications_bg"])
+            SwitchItem(Icons.Filled.Notifications, s["bg_mode"], s["bg_mode_hint"], bg) { v ->
+                bg = v; IllusionService.setEnabled(ctx, v)
+            }
+            SettingsItem(Icons.Filled.BatteryAlert, s["battery"], s["battery_hint"]) {
+                runCatching { ctx.startActivity(Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) }
+            }
+
+            SectionHeader(s["appearance"])
+            SettingsItem(Icons.Filled.Palette, s["themes"], app.themes.current.name) { nav.go(Screen.Themes) }
+            SettingsItem(Icons.Filled.Language, s["languages"], app.langs.current.name) { nav.go(Screen.Languages) }
+            SettingsItem(Icons.Filled.Wallpaper, s["wallpaper"], if (app.themes.wallpaper != null) "✓" else null) {
+                wpLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+            }
+            if (app.themes.wallpaper != null) {
+                Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(s["dim"], color = Color(t.text))
+                    Spacer(Modifier.width(12.dp))
+                    Slider(value = app.themes.wallpaperDim, onValueChange = { app.themes.setDim(it) },
+                        valueRange = 0f..0.8f, modifier = Modifier.weight(1f))
+                }
+                TextButton(onClick = { app.themes.removeWallpaper() }, modifier = Modifier.padding(start = 8.dp)) {
+                    Text(s["remove_wallpaper"], color = Color(0xFFE53935))
+                }
+            }
+
+            SectionHeader(s["emoji_stickers"])
+            SettingsItem(Icons.Filled.EmojiEmotions, s["my_emoji"], "${store.emojis.size}") { nav.go(Screen.EmojiManager) }
+            SettingsItem(Icons.Filled.Collections, s["stickers"], "${store.packs.size}") { nav.go(Screen.StickerManager) }
+
+            SectionHeader(s["privacy"])
+            SettingsItem(Icons.Filled.Password, s["pin_code"], if (app.lock.enabled) s["pin_on"] else s["pin_off"]) { pinDialog = true }
+            SwitchItem(Icons.Filled.VisibilityOff, s["secure_screen"], s["secure_hint"], app.lock.secure) { app.lock.setSecure(it) }
+            SettingsItem(Icons.Filled.Backup, s["backup_export"], s["backup_hint"]) {
+                val date = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date())
+                exportLauncher.launch("illusion-backup-$date.illb")
+            }
+            SettingsItem(Icons.Filled.Restore, s["backup_import"]) { importLauncher.launch(arrayOf("*/*")) }
+
+            SectionHeader(s["about"])
+            SettingsItem(Icons.Filled.SystemUpdate, s["check_updates"] + if (checking) " …" else "",
+                s["version"] + " " + BuildConfig.VERSION_NAME + " (" + BuildConfig.VERSION_CODE + ")") {
+                if (checking) return@SettingsItem
+                checking = true
+                scope.launch {
+                    when (val r = UpdateChecker.check()) {
+                        is UpdateResult.Available -> update = r
+                        UpdateResult.UpToDate -> toast(ctx, s["up_to_date"])
+                        is UpdateResult.Failed -> toast(ctx, s["update_failed"] + ": " + r.message)
+                    }
+                    checking = false
+                }
+            }
+            Spacer(Modifier.height(24.dp))
+        }
+    }
+
+    update?.let { u ->
+        AlertDialog(
+            onDismissRequest = { update = null },
+            title = { Text(s["update_available"] + ": " + u.version) },
+            text = { Text(u.notes.take(800)) },
+            confirmButton = { TextButton(onClick = {
+                ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(u.url)))
+                update = null
+            }) { Text(s["download"]) } },
+            dismissButton = { TextButton(onClick = { update = null }) { Text(s["cancel"]) } }
+        )
+    }
+
+    if (pinDialog) PinDialog { pinDialog = false }
+
+    val mode = backupMode
+    val uri = backupUri
+    if (mode != null && uri != null) {
+        var pw by remember { mutableStateOf("") }
+        var err by remember { mutableStateOf<String?>(null) }
+        var busy by remember { mutableStateOf(false) }
+        val exporting = mode == "export"
+        AlertDialog(
+            onDismissRequest = { if (!busy) backupMode = null },
+            title = { Text(if (exporting) s["backup_export"] else s["backup_import"]) },
+            text = {
+                Column {
+                    Text(if (exporting) s["backup_hint"] else s["restore_confirm"], fontSize = 14.sp)
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(pw, { pw = it }, label = { Text(s["password"]) }, singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
+                    if (busy) Text(s["please_wait"], color = Color(t.secondary))
+                    err?.let { Text(it, color = Color(0xFFE53935)) }
+                }
+            },
+            confirmButton = {
+                TextButton(enabled = !busy, onClick = {
+                    if (exporting && pw.length < 6) { err = s["password_short"]; return@TextButton }
+                    busy = true; err = null
+                    scope.launch {
+                        val r = withContext(Dispatchers.IO) {
+                            runCatching { if (exporting) Backup.export(ctx, uri, pw) else Backup.restore(ctx, uri, pw) }
+                        }
+                        busy = false
+                        if (r.isSuccess) {
+                            backupMode = null
+                            if (exporting) toast(ctx, s["backup_done"]) else Backup.restartApp(ctx)
+                        } else {
+                            err = if (exporting) s["backup_failed"] + ": " + r.exceptionOrNull()?.message else s["restore_bad"]
+                        }
+                    }
+                }) { Text(s["ok"]) }
+            },
+            dismissButton = { TextButton(enabled = !busy, onClick = { backupMode = null }) { Text(s["cancel"]) } }
+        )
+    }
+}
+
+@Composable
+fun PinDialog(onDismiss: () -> Unit) {
+    val lock = IllusionApp.instance.lock
+    val s = LocalStrings.current
+    var cur by remember { mutableStateOf("") }
+    var p1 by remember { mutableStateOf("") }
+    var p2 by remember { mutableStateOf("") }
+    var err by remember { mutableStateOf<String?>(null) }
+    val digits = KeyboardOptions(keyboardType = KeyboardType.NumberPassword)
+    fun clean(v: String) = v.filter { it.isDigit() }.take(8)
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(s["pin_code"]) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (lock.enabled) OutlinedTextField(cur, { cur = clean(it) }, label = { Text(s["current_pin"]) }, singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(), keyboardOptions = digits)
+                OutlinedTextField(p1, { p1 = clean(it) }, label = { Text(s["new_pin"]) }, singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(), keyboardOptions = digits)
+                OutlinedTextField(p2, { p2 = clean(it) }, label = { Text(s["repeat_pin"]) }, singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(), keyboardOptions = digits)
+                err?.let { Text(it, color = Color(0xFFE53935)) }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                err = when {
+                    lock.enabled && !lock.check(cur) -> s["wrong_pin"]
+                    p1.length !in 4..8 -> s["pin_invalid"]
+                    p1 != p2 -> s["pin_mismatch"]
+                    else -> { lock.setPin(p1); onDismiss(); null }
+                }
+            }) { Text(s["save"]) }
+        },
+        dismissButton = {
+            Row {
+                if (lock.enabled) TextButton(onClick = {
+                    if (lock.check(cur)) { lock.disable(); onDismiss() } else err = s["wrong_pin"]
+                }) { Text(s["disable_pin"], color = Color(0xFFE53935)) }
+                TextButton(onClick = onDismiss) { Text(s["cancel"]) }
+            }
+        }
+    )
+}
+
+// ============================== Темы ==============================
+@Composable
+fun ThemesScreen(nav: Nav) {
+    val tm = IllusionApp.instance.themes
+    val s = LocalStrings.current
+    val t = LocalAppTheme.current
+    val ctx = LocalContext.current
+
+    Column(Modifier.fillMaxSize()) {
+        TgTopBar(s["themes"], onBack = { nav.back() }, actions = {
+            IconButton(onClick = {
+                val th = tm.import(readClipboard(ctx))
+                toast(ctx, if (th != null) s["imported"] + ": " + th.name else s["invalid_json"])
+            }) { Icon(Icons.Filled.ContentPaste, null, tint = Color.White) }
+        })
+        LazyColumn(Modifier.fillMaxSize()) {
+            items(tm.themes.toList(), key = { it.id }) { th ->
+                Row(
+                    Modifier.fillMaxWidth().clickable { tm.select(th.id) }.padding(horizontal = 8.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    RadioButton(selected = tm.currentId == th.id, onClick = { tm.select(th.id) })
+                    Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                        listOf(th.primary, th.chatBg, th.bubbleOut, th.accent).forEach { c ->
+                            Box(Modifier.size(22.dp).clip(CircleShape).background(Color.White).padding(1.dp).clip(CircleShape).background(Color(c)))
+                        }
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Text(th.name, color = Color(t.text), modifier = Modifier.weight(1f))
+                    IconButton(onClick = { copyToClipboard(ctx, tm.export(th)); toast(ctx, s["copied"]) }) {
+                        Icon(Icons.Filled.ContentCopy, null, tint = Color(t.secondary))
+                    }
+                    if (!th.builtIn) {
+                        IconButton(onClick = { nav.go(Screen.ThemeEdit(th.id)) }) { Icon(Icons.Filled.Edit, null, tint = Color(t.secondary)) }
+                        IconButton(onClick = { tm.delete(th.id) }) { Icon(Icons.Filled.Delete, null, tint = Color(t.secondary)) }
+                    }
+                }
+            }
+            item {
+                Button(onClick = {
+                    val base = tm.current
+                    val nt = base.copy(id = UUID.randomUUID().toString(), name = base.name + " ✎", builtIn = false)
+                    tm.save(nt)
+                    nav.go(Screen.ThemeEdit(nt.id))
+                }, modifier = Modifier.fillMaxWidth().padding(16.dp)) { Text("+ " + s["new_theme"]) }
+            }
+        }
+    }
+}
+
+private val themeFields = listOf("primary", "accent", "background", "chatBg", "bubbleOut", "bubbleIn", "text", "secondary")
+
+private fun IllusionTheme.color(k: String): Int = when (k) {
+    "primary" -> primary; "accent" -> accent; "background" -> background; "chatBg" -> chatBg
+    "bubbleOut" -> bubbleOut; "bubbleIn" -> bubbleIn; "text" -> text; else -> secondary
+}
+
+private fun IllusionTheme.withColor(k: String, v: Int): IllusionTheme = when (k) {
+    "primary" -> copy(primary = v); "accent" -> copy(accent = v); "background" -> copy(background = v)
+    "chatBg" -> copy(chatBg = v); "bubbleOut" -> copy(bubbleOut = v); "bubbleIn" -> copy(bubbleIn = v)
+    "text" -> copy(text = v); else -> copy(secondary = v)
+}
+
+@Composable
+fun ThemePreview(th: IllusionTheme) {
+    Column(Modifier.fillMaxWidth().height(210.dp).clip(RoundedCornerShape(12.dp)).background(Color(th.chatBg))) {
+        Box(Modifier.fillMaxWidth().height(44.dp).background(Color(th.primary)).padding(horizontal = 12.dp), contentAlignment = Alignment.CenterStart) {
+            Text(th.name, color = Color.White, fontWeight = FontWeight.SemiBold)
+        }
+        Column(Modifier.fillMaxWidth().weight(1f).padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Box(Modifier.clip(RoundedCornerShape(14.dp)).background(Color(th.bubbleIn)).padding(10.dp)) {
+                Text("Привет! 👋", color = Color(th.text))
+            }
+            Box(Modifier.align(Alignment.End).clip(RoundedCornerShape(14.dp)).background(Color(th.bubbleOut)).padding(10.dp)) {
+                Text("Иллюзия работает ✨  ✓✓", color = Color(th.text))
+            }
+        }
+        Row(Modifier.fillMaxWidth().background(Color(th.background)).padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("Сообщение", color = Color(th.secondary), modifier = Modifier.weight(1f))
+            Box(Modifier.size(24.dp).clip(CircleShape).background(Color(th.accent)))
+        }
+    }
+}
+
+@Composable
+fun ThemeEditScreen(nav: Nav, id: String) {
+    val tm = IllusionApp.instance.themes
+    val s = LocalStrings.current
+    val t = LocalAppTheme.current
+    val orig = tm.themes.firstOrNull { it.id == id }
+    if (orig == null) { LaunchedEffect(Unit) { nav.back() }; return }
+    var th by remember { mutableStateOf(orig) }
+    var picking by remember { mutableStateOf<String?>(null) }
+
+    Column(Modifier.fillMaxSize()) {
+        TgTopBar(s["theme_editor"], onBack = { nav.back() }, actions = {
+            IconButton(onClick = { tm.save(th); tm.select(th.id); nav.back() }) { Icon(Icons.Filled.Check, null, tint = Color.White) }
+        })
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
+            ThemePreview(th)
+            Spacer(Modifier.height(12.dp))
+            OutlinedTextField(th.name, { th = th.copy(name = it.take(30)) }, label = { Text(s["name"]) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(s["dark_theme"], color = Color(t.text), modifier = Modifier.weight(1f))
+                Switch(checked = th.dark, onCheckedChange = { th = th.copy(dark = it) })
+            }
+            themeFields.forEach { k ->
+                Row(
+                    Modifier.fillMaxWidth().clickable { picking = k }.padding(vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(s["color_$k"], color = Color(t.text), modifier = Modifier.weight(1f))
+                    Text(IllusionTheme.hex(th.color(k)), color = Color(t.secondary), fontSize = 12.sp)
+                    Spacer(Modifier.width(10.dp))
+                    Box(Modifier.size(30.dp).clip(CircleShape).background(Color.Gray).padding(1.dp).clip(CircleShape).background(Color(th.color(k))))
+                }
+            }
+        }
+    }
+    picking?.let { field ->
+        ColorPickerDialog(th.color(field), onDismiss = { picking = null }) { v -> th = th.withColor(field, v); picking = null }
+    }
+}
+
+// ============================== Языки ==============================
+@Composable
+fun LanguagesScreen(nav: Nav) {
+    val lm = IllusionApp.instance.langs
+    val s = LocalStrings.current
+    val t = LocalAppTheme.current
+    val ctx = LocalContext.current
+    var creating by remember { mutableStateOf(false) }
+
+    Column(Modifier.fillMaxSize()) {
+        TgTopBar(s["languages"], onBack = { nav.back() }, actions = {
+            IconButton(onClick = {
+                val l = lm.import(readClipboard(ctx))
+                toast(ctx, if (l != null) s["imported"] + ": " + l.name else s["invalid_json"])
+            }) { Icon(Icons.Filled.ContentPaste, null, tint = Color.White) }
+        })
+        LazyColumn(Modifier.fillMaxSize()) {
+            items(lm.langs.toList(), key = { it.code }) { l ->
+                Row(
+                    Modifier.fillMaxWidth().clickable { lm.select(l.code) }.padding(horizontal = 8.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    RadioButton(selected = lm.currentCode == l.code, onClick = { lm.select(l.code) })
+                    Column(Modifier.weight(1f)) {
+                        Text(l.name, color = Color(t.text))
+                        Text(l.code, color = Color(t.secondary), fontSize = 12.sp)
+                    }
+                    IconButton(onClick = { copyToClipboard(ctx, lm.export(l)); toast(ctx, s["copied"]) }) {
+                        Icon(Icons.Filled.ContentCopy, null, tint = Color(t.secondary))
+                    }
+                    if (!l.builtIn) {
+                        IconButton(onClick = { nav.go(Screen.LangEdit(l.code)) }) { Icon(Icons.Filled.Edit, null, tint = Color(t.secondary)) }
+                        IconButton(onClick = { lm.delete(l.code) }) { Icon(Icons.Filled.Delete, null, tint = Color(t.secondary)) }
+                    }
+                }
+            }
+            item {
+                Button(onClick = { creating = true }, modifier = Modifier.fillMaxWidth().padding(16.dp)) { Text("+ " + s["new_language"]) }
+            }
+        }
+    }
+
+    if (creating) {
+        var code by remember { mutableStateOf("") }
+        var name by remember { mutableStateOf("") }
+        var base by remember { mutableStateOf(lm.current.code) }
+        var err by remember { mutableStateOf<String?>(null) }
+        AlertDialog(
+            onDismissRequest = { creating = false },
+            title = { Text(s["new_language"]) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(code, { code = it.trim().take(12) }, label = { Text(s["lang_code"]) }, singleLine = true)
+                    OutlinedTextField(name, { name = it.take(30) }, label = { Text(s["lang_name"]) }, singleLine = true)
+                    Text(s["based_on"], fontWeight = FontWeight.SemiBold)
+                    lm.langs.forEach { l ->
+                        Row(Modifier.clickable { base = l.code }, verticalAlignment = Alignment.CenterVertically) {
+                            RadioButton(selected = base == l.code, onClick = { base = l.code }); Text(l.name)
+                        }
+                    }
+                    err?.let { Text(it, color = Color(0xFFE53935)) }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    when {
+                        !Regex("[A-Za-z0-9_-]{2,12}").matches(code) -> err = s["lang_code_invalid"]
+                        lm.find(code) != null -> err = s["lang_exists"]
+                        else -> {
+                            val src = lm.find(base)?.strings ?: BaseStrings.ru
+                            lm.save(Lang(code, name.ifBlank { code }, LinkedHashMap(src)))
+                            creating = false
+                            nav.go(Screen.LangEdit(code))
+                        }
+                    }
+                }) { Text(s["create"]) }
+            },
+            dismissButton = { TextButton(onClick = { creating = false }) { Text(s["cancel"]) } }
+        )
+    }
+}
+
+@Composable
+fun LangEditScreen(nav: Nav, code: String) {
+    val lm = IllusionApp.instance.langs
+    val s = LocalStrings.current
+    val t = LocalAppTheme.current
+    val orig = lm.find(code)
+    if (orig == null || orig.builtIn) { LaunchedEffect(Unit) { nav.back() }; return }
+    val edits = remember { mutableStateMapOf<String, String>().apply { BaseStrings.ru.keys.forEach { k -> put(k, orig.strings[k] ?: BaseStrings.ru[k] ?: "") } } }
+    var name by remember { mutableStateOf(orig.name) }
+    var filter by remember { mutableStateOf("") }
+    val keys = BaseStrings.ru.keys.filter {
+        filter.isBlank() || it.contains(filter, true) || (edits[it] ?: "").contains(filter, true) || (BaseStrings.ru[it] ?: "").contains(filter, true)
+    }
+
+    Column(Modifier.fillMaxSize()) {
+        TgTopBar(s["edit_language"], subtitle = code, onBack = { nav.back() }, actions = {
+            IconButton(onClick = { lm.save(orig.copy(name = name, strings = LinkedHashMap(edits))); nav.back() }) {
+                Icon(Icons.Filled.Check, null, tint = Color.White)
+            }
+        })
+        LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+            item {
+                OutlinedTextField(name, { name = it.take(30) }, label = { Text(s["lang_name"]) }, singleLine = true, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
+                OutlinedTextField(filter, { filter = it }, label = { Text(s["filter"]) }, singleLine = true, modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp))
+            }
+            items(keys, key = { it }) { k ->
+                Column(Modifier.padding(vertical = 6.dp)) {
+                    Text(k, color = Color(t.accent), fontSize = 12.sp)
+                    Text("RU: " + (BaseStrings.ru[k] ?: ""), color = Color(t.secondary), fontSize = 12.sp)
+                    OutlinedTextField(edits[k] ?: "", { edits[k] = it }, modifier = Modifier.fillMaxWidth())
+                }
+            }
+        }
+    }
+}

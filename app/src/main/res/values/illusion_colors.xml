@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Палитра «Иллюзия» -->
+    <color name="illusion_night">#0E1E33</color>   <!-- фон -->
+    <color name="illusion_ice">#EAF2FF</color>     <!-- знак -->
+    <color name="illusion_water">#6FB7FF</color>   <!-- отражение, акцент -->
+</resources>

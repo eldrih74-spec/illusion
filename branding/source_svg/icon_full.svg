@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 108 108" ><defs></defs><g ><rect x="0" y="0" width="108" height="108" fill="#0E1E33"/><defs><linearGradient id="ig" gradientUnits="userSpaceOnUse" x1="0" y1="57.2" x2="0" y2="86">
+<stop offset="0" stop-color="#6FB7FF" stop-opacity="0.8"/><stop offset="1" stop-color="#6FB7FF" stop-opacity="0"/></linearGradient></defs>
+<line x1="30" y1="55.6" x2="78" y2="55.6" stroke="#6FB7FF" stroke-opacity="0.45" stroke-width="1.2" stroke-linecap="round"/>
+<path d="M39.6 28.4 L39.6 52.4 L68.4 28.4 L68.4 52.4" fill="none" stroke="#EAF2FF" stroke-width="6.4" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M39.6 82.8 L39.6 58.8 L68.4 82.8 L68.4 58.8" fill="none" stroke="url(#ig)" stroke-width="6.4" stroke-linejoin="round" stroke-linecap="round"/></g></svg>

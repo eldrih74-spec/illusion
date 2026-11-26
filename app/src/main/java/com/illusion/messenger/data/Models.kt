@@ -1,0 +1,56 @@
+package com.illusion.messenger.data
+
+enum class MsgKind { TEXT, VOICE, VIDEO, STICKER, PHOTO, FILE, CALL }
+
+object MsgStatus {
+    const val PENDING = 0    // 🕓 ждёт отправки
+    const val SENT = 1       // ✓  ушло
+    const val DELIVERED = 2  // ✓✓ доставлено (серые)
+    const val READ = 3       // ✓✓ прочитано (цвет акцента)
+}
+
+data class Peer(
+    val id: String,
+    val name: String,
+    val host: String?,
+    val port: Int,
+    val identityKey: String? = null,   // постоянный публичный ключ (TOFU)
+    val verified: Boolean = false,     // пользователь сверил код безопасности
+    val disappearSec: Int = 0,         // таймер исчезающих сообщений, 0 = выкл.
+    val contact: Boolean = true        // false — знаком только по группе (не показывается в списке чатов)
+)
+
+/** Группа. id начинается с "g:". Сообщения группы хранятся с peerId = id группы. */
+data class Group(
+    val id: String,
+    val name: String,
+    val owner: String,
+    val members: List<String>,         // включая меня
+    val disappearSec: Int = 0,
+    val left: Boolean = false          // я вышел / меня удалили
+)
+
+data class ChatMessage(
+    val id: String,
+    val peerId: String,
+    val outgoing: Boolean,
+    val kind: MsgKind,
+    val text: String,
+    val file: String?,
+    val ts: Long,
+    val status: Int,
+    val fileName: String? = null,
+    val replyTo: String? = null,
+    val reactions: Map<String, String> = emptyMap(),  // userId -> эмодзи
+    val edited: Boolean = false,
+    val expiresAt: Long = 0L,                         // 0 = не исчезает
+    val sender: String? = null,                       // автор входящего сообщения в группе
+    val pendingTo: List<String> = emptyList(),        // кому из группы ещё не доставлено (я автор или пересыльщик)
+    val sig: String? = null,                          // подпись автора (группы, 1.3+) — защищает от подделки при пересылке
+    val ttlSec: Int = 0,                              // исходный таймер исчезновения (входит в подпись)
+    val origText: String? = null                      // исходный текст, если сообщение отредактировано
+)
+
+data class CustomEmoji(val code: String, val file: String)
+data class Sticker(val id: String, val file: String)
+data class StickerPack(val id: String, val name: String, val stickers: List<Sticker>)
