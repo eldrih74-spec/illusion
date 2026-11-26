@@ -53,11 +53,52 @@ fun NewChatScreen(nav: Nav) {
     var error by remember { mutableStateOf<String?>(null) }
     val addrs = remember { node.myAddresses() }
 
+    val uuidRe = remember { Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$") }
+
+    fun relayHint(why: String): String = when {
+        why.contains("connected to self") -> "Это ваш собственный ID. Вставьте ID собеседника."
+        why.contains("not configured") -> "Укажите сервер-посредник: Настройки → Сеть."
+        why.contains("offline") -> "Собеседник сейчас не в сети через интернет: у него закрыта «Иллюзия» или указан другой сервер-посредник."
+        why.contains("timeout") -> "Посредник или собеседник не ответил вовремя. Попробуйте ещё раз."
+        why.contains("HTTP") || why.contains("Unable to resolve", true) || why.contains("failed to connect", true) -> "Сервер-посредник недоступен. Проверьте адрес в Настройках → Сеть и интернет."
+        why.contains("identity key changed") -> "Ключ собеседника сменился. Подтвердите его в чате."
+        else -> ""
+    }
+
     fun connect(h: String, p: Int) {
+        val idIn = h.trim().removePrefix("illusion:")
+        if (uuidRe.matches(idIn)) {
+            connecting = true; error = null
+            node.connectToId(idIn.lowercase()) { id ->
+                connecting = false
+                if (id != null) nav.replace(Screen.Chat(id)) else {
+                    val why = node.lastConnectError ?: ""
+                    error = listOf(s["connect_failed"], relayHint(why), why).filter { it.isNotBlank() }.joinToString("\n")
+                }
+            }
+            return
+        }
+        // Допускаем ввод «192.168.1.5:47474», лишние пробелы и «http://»
+        var hh = h.trim().removePrefix("http://").removePrefix("https://").trimEnd('/')
+        var pp = p
+        val m = Regex("^([^:]+):(\\d{1,5})$").find(hh)
+        if (m != null) { hh = m.groupValues[1]; pp = m.groupValues[2].toInt() }
         connecting = true; error = null
-        node.connectTo(h.trim(), p) { id ->
+        node.connectTo(hh, pp) { id ->
             connecting = false
-            if (id != null) nav.replace(Screen.Chat(id)) else error = s["connect_failed"]
+            if (id != null) nav.replace(Screen.Chat(id)) else {
+                val why = node.lastConnectError ?: ""
+                val hint = when {
+                    why.contains("connected to self") -> "Это адрес этого же телефона. Введите IP другого устройства."
+                    why.contains("ECONNREFUSED") || why.contains("refused", true) -> "Устройство найдено, но «Иллюзия» на нём не принимает подключения. Откройте приложение на втором телефоне."
+                    why.contains("SocketTimeout") || why.contains("timed out", true) || why.contains("ETIMEDOUT") -> "Нет ответа. Телефоны в разных сетях, или роутер изолирует устройства (гостевая сеть)."
+                    why.contains("EHOSTUNREACH") || why.contains("ENETUNREACH") || why.contains("unreachable", true) -> "Адрес недоступен из этой сети."
+                    why.contains("old protocol") -> "На втором телефоне старая версия. Обновите её."
+                    why.contains("identity key changed") -> "Ключ собеседника сменился. Подтвердите его в чате."
+                    else -> ""
+                }
+                error = listOf(s["connect_failed"], hint, why).filter { it.isNotBlank() }.joinToString("\n")
+            }
         }
     }
 
@@ -78,12 +119,32 @@ fun NewChatScreen(nav: Nav) {
                         }
                     }
                     Text("ID: ${app.store.myId.take(8)} · ${app.store.myName}", color = Color(t.secondary), fontSize = 13.sp)
+                    Spacer(Modifier.size(8.dp))
+                    Text(s["my_id"], color = Color(t.secondary), fontSize = 13.sp)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(app.store.myId, fontFamily = FontFamily.Monospace, fontSize = 13.sp,
+                            color = Color(t.text), modifier = Modifier.weight(1f))
+                        IconButton(onClick = { copyToClipboard(ctx, app.store.myId); toast(ctx, s["copied"]) }) {
+                            Icon(Icons.Filled.ContentCopy, null, tint = Color(t.secondary))
+                        }
+                    }
+                    Text(
+                        when (node.relay.status) {
+                            "online" -> s["relay_online"]
+                            "off" -> s["relay_off"]
+                            "connecting" -> s["relay_connecting"]
+                            else -> s["relay_error"] + " " + node.relay.status.removePrefix("error: ")
+                        },
+                        color = if (node.relay.status == "online") Color(0xFF4CAF50) else Color(t.secondary), fontSize = 13.sp
+                    )
+                    node.serverError?.let { Text("Приём подключений не работает: $it", color = Color(0xFFE53935), fontSize = 13.sp) }
                 }
             }
             item {
                 SectionHeader(s["connect_by_ip"])
                 Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(host, { host = it }, label = { Text(s["ip_address"]) }, singleLine = true,
+                    Text(s["id_or_ip_hint"], color = Color(t.secondary), fontSize = 13.sp)
+                    OutlinedTextField(host, { host = it }, label = { Text(s["ip_or_id"]) }, singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri))
                     OutlinedTextField(port, { v -> port = v.filter { it.isDigit() }.take(5) }, label = { Text(s["port"]) },

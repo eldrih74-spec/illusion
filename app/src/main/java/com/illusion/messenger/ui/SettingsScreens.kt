@@ -149,6 +149,26 @@ fun SettingsScreen(nav: Nav) {
             var relay by remember { mutableStateOf(app.node.relayEnabled) }
             SwitchItem(Icons.Filled.Groups, s["relay"], s["relay_hint"], relay) { v -> relay = v; app.node.relayEnabled = v }
 
+            var relayUrl by remember { mutableStateOf(app.node.relayUrl) }
+            Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                OutlinedTextField(relayUrl, { relayUrl = it.take(200) }, label = { Text(s["relay_server"]) },
+                    placeholder = { Text("illusion-relay.onrender.com") }, singleLine = true, modifier = Modifier.weight(1f))
+                IconButton(onClick = { app.node.relayUrl = relayUrl.trim(); toast(ctx, s["save"] + " ✓") }) {
+                    Icon(Icons.Filled.Check, null, tint = Color(t.accent))
+                }
+            }
+            val rs = app.node.relay.status
+            Text(
+                s["relay_server_hint"] + "\n" + when (rs) {
+                    "online" -> s["relay_online"]
+                    "off" -> s["relay_off"]
+                    "connecting" -> s["relay_connecting"]
+                    else -> s["relay_error"] + " " + rs.removePrefix("error: ")
+                },
+                color = if (rs == "online") Color(0xFF4CAF50) else Color(t.secondary), fontSize = 13.sp,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+            )
+
             SectionHeader(s["notifications_bg"])
             SwitchItem(Icons.Filled.Notifications, s["bg_mode"], s["bg_mode_hint"], bg) { v ->
                 bg = v; IllusionService.setEnabled(ctx, v)

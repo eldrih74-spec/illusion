@@ -136,6 +136,12 @@ class P2PNode(private val context: Context, private val store: Store, private va
 
     val nearby = mutableStateListOf<NearbyPeer>()
 
+    /** Связь через интернет (сервер-посредник). Пустой адрес — выключено. */
+    val relay = RelayClient({ store.myId }) { conn -> io.execute { Session(conn, incoming = true).run() } }
+    var relayUrl: String
+        get() = prefs.getString("relay_url", "") ?: ""
+        set(v) { prefs.edit().putString("relay_url", v.trim()).apply(); relay.configure(v) }
+
     /** Обработчик сигналов звонка (call, call_ok, call_sdp, call_ice, call_end). */
     @Volatile var callHandler: ((String, JSONObject) -> Unit)? = null
 
@@ -148,19 +154,29 @@ class P2PNode(private val context: Context, private val store: Store, private va
         registerService()
         startDiscovery()
         startBluetooth()
-        timer.scheduleWithFixedDelay({ runCatching { retryAll() } }, 15, 20, TimeUnit.SECONDS)
+        relay.configure(relayUrl)
+        timer.scheduleWithFixedDelay({ runCatching { relay.kick(); retryAll() } }, 15, 20, TimeUnit.SECONDS)
     }
+
+    /** null — сервер работает; иначе текст ошибки (например, порт занят). */
+    @Volatile var serverError: String? = "not started"
+        private set
+
+    /** Причина последней неудачной попытки подключения (для экрана «Новый чат»). */
+    @Volatile var lastConnectError: String? = null
+        private set
 
     private fun runServer() {
         try {
             val ss = ServerSocket()
             ss.reuseAddress = true
             ss.bind(InetSocketAddress(PORT))
+            serverError = null
             while (!ss.isClosed) {
                 val s = ss.accept()
                 io.execute { Session(Conn.of(s), incoming = true).run() }
             }
-        } catch (e: Exception) { Log.e(TAG, "server stopped", e) }
+        } catch (e: Exception) { serverError = e.message ?: e.javaClass.simpleName; Log.e(TAG, "server stopped", e) }
     }
 
     // ------------------------- Bluetooth -------------------------
@@ -297,15 +313,43 @@ class P2PNode(private val context: Context, private val store: Store, private va
         }
     }
 
+    /** Подключиться к собеседнику по его ID через сервер-посредник (интернет). */
+    fun connectToId(peerId: String, done: (String?) -> Unit) {
+        io.execute {
+            val id = if (peerId == store.myId) { lastConnectError = "connected to self"; null } else openRelay(peerId)?.peerId
+            store.ui { done(id) }
+        }
+    }
+
+    private fun openRelay(peerId: String): Session? = try {
+        lastConnectError = null
+        val s = Session(relay.dial(peerId), incoming = false)
+        io.execute { s.run() }
+        when {
+            !s.ready.await(20, TimeUnit.SECONDS) -> { lastConnectError = "handshake timeout"; s.close(); null }
+            !s.authenticated -> { lastConnectError = s.failReason ?: "handshake failed"; null }
+            else -> s
+        }
+    } catch (e: Exception) {
+        lastConnectError = e.message ?: e.javaClass.simpleName
+        Log.w(TAG, "relay connect $peerId failed: ${e.message}"); null
+    }
+
     fun reconnect(peerId: String) { io.execute { sessionFor(peerId) } }
 
     private fun openSession(host: String, port: Int): Session? = try {
+        lastConnectError = null
         val sock = Socket()
         sock.connect(InetSocketAddress(host, port), 6000)
         val s = Session(Conn.of(sock), incoming = false)
         io.execute { s.run() }
-        if (s.ready.await(10, TimeUnit.SECONDS) && s.authenticated) s else null
+        when {
+            !s.ready.await(10, TimeUnit.SECONDS) -> { lastConnectError = "handshake timeout"; s.close(); null }
+            !s.authenticated -> { lastConnectError = s.failReason ?: "handshake failed"; null }
+            else -> s
+        }
     } catch (e: Exception) {
+        lastConnectError = "${e.javaClass.simpleName}: ${e.message}"
         Log.w(TAG, "connect $host:$port failed: ${e.message}"); null
     }
 
@@ -313,11 +357,14 @@ class P2PNode(private val context: Context, private val store: Store, private va
         sessions[peerId]?.let { if (it.alive) return it }
         if (store.keyWarnings.containsKey(peerId)) return null
         val p = store.peer(peerId) ?: return null
-        val host = p.host ?: return null
+        val host = p.host
+        if (host == null && !relay.enabled) return null
         if (!connecting.add(peerId)) return null
         try {
-            if (host.startsWith("bt:")) { if (btAllowed()) openBt(host.removePrefix("bt:")) }
-            else openSession(host, p.port)
+            if (host != null && host.startsWith("bt:")) { if (btAllowed()) openBt(host.removePrefix("bt:")) }
+            else if (host != null) openSession(host, p.port)
+            // Напрямую не вышло (другая сеть, мобильный интернет) — через посредника
+            if (sessions[peerId]?.alive != true && relay.enabled && relay.status == "online") openRelay(peerId)
         } finally { connecting.remove(peerId) }
         return sessions[peerId]?.takeIf { it.alive }
     }
@@ -612,6 +659,7 @@ class P2PNode(private val context: Context, private val store: Store, private va
         @Volatile var authenticated = false
         @Volatile var version = 0
         @Volatile var peerIk: String? = null
+        @Volatile var failReason: String? = null
 
         private fun writeFrame(b: ByteArray) {
             synchronized(writeLock) { output.writeInt(b.size); output.write(b); output.flush() }
@@ -699,6 +747,7 @@ class P2PNode(private val context: Context, private val store: Store, private va
 
                 while (alive) handle(pid, receive())
             } catch (e: Exception) {
+                if (failReason == null) failReason = e.message ?: e.javaClass.simpleName
                 Log.i(TAG, "session closed: ${e.message}")
             } finally {
                 close()
