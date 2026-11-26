@@ -153,7 +153,7 @@ class CallManager(private val ctx: Context, private val store: Store, private va
 
     fun switchCamera() { capturer?.switchCamera(null) }
 
-    fun toggleSpeaker() { setSpeaker(!speaker); updateProximity() }
+    fun toggleSpeaker() { applySpeaker(!speaker); updateProximity() }
 
     fun bindLocal(r: SurfaceViewRenderer?) {
         localRenderer?.let { old -> videoTrack?.removeSink(old) }
@@ -342,11 +342,11 @@ class CallManager(private val ctx: Context, private val store: Store, private va
     // ---------------------------------- Звук ----------------------------------
     private fun audioStart() {
         am.mode = AudioManager.MODE_IN_COMMUNICATION
-        setSpeaker(speaker)
+        applySpeaker(speaker)
     }
 
     @Suppress("DEPRECATION")
-    private fun setSpeaker(on: Boolean) {
+    private fun applySpeaker(on: Boolean) {
         speaker = on
         if (Build.VERSION.SDK_INT >= 31) {
             if (on) am.availableCommunicationDevices.firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }

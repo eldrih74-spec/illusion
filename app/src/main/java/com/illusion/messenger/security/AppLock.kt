@@ -58,7 +58,7 @@ class AppLock(context: Context) {
         return ok
     }
 
-    fun setSecure(v: Boolean) { secure = v; prefs.edit().putBoolean("secure", v).apply() }
+    fun updateSecure(v: Boolean) { secure = v; prefs.edit().putBoolean("secure", v).apply() }
 
     fun onBackground() { leftAt = System.currentTimeMillis() }
 

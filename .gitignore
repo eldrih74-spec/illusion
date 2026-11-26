@@ -14,3 +14,5 @@ keystore.properties
 key.txt
 *.b64
 illusion-release.jks.txt
+# Логи сборки GitHub для разбора ошибок
+ci_logs/

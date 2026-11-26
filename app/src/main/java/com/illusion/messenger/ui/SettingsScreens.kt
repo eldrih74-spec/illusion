@@ -181,7 +181,7 @@ fun SettingsScreen(nav: Nav) {
 
             SectionHeader(s["privacy"])
             SettingsItem(Icons.Filled.Password, s["pin_code"], if (app.lock.enabled) s["pin_on"] else s["pin_off"]) { pinDialog = true }
-            SwitchItem(Icons.Filled.VisibilityOff, s["secure_screen"], s["secure_hint"], app.lock.secure) { app.lock.setSecure(it) }
+            SwitchItem(Icons.Filled.VisibilityOff, s["secure_screen"], s["secure_hint"], app.lock.secure) { app.lock.updateSecure(it) }
             SettingsItem(Icons.Filled.Backup, s["backup_export"], s["backup_hint"]) {
                 val date = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date())
                 exportLauncher.launch("illusion-backup-$date.illb")
