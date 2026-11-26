@@ -142,6 +142,11 @@ class RelayClient(private val myId: () -> String, private val onIncoming: (Conn)
         if (gen != generation || url.isEmpty()) return
         status = "connecting"
         val req = try { Request.Builder().url(url).build() } catch (e: Exception) { status = "error: bad address"; return }
+        val timedOut = java.util.concurrent.atomic.AtomicBoolean(false)
+        // Сервер не ответил (спящий бесплатный сервер, неверный адрес, прокси) — не ждём вечно
+        sched.schedule({
+            if (gen == generation && status == "connecting") { timedOut.set(true); control?.cancel() }
+        }, 75, TimeUnit.SECONDS)
         control = http.newWebSocket(req, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
                 webSocket.send(JSONObject().put("t", "listen").put("id", myId()).toString())
@@ -157,7 +162,11 @@ class RelayClient(private val myId: () -> String, private val onIncoming: (Conn)
             override fun onClosing(webSocket: WebSocket, code: Int, reason: String) { webSocket.close(1000, null) }
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) { retry(gen, "closed") }
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                retry(gen, response?.let { "HTTP ${it.code}" } ?: (t.message ?: t.javaClass.simpleName))
+                retry(gen, when {
+                    timedOut.get() -> "server did not respond"
+                    response != null -> "HTTP ${response.code}" + if (response.code == 404) " (wrong address?)" else ""
+                    else -> t.message ?: t.javaClass.simpleName
+                })
             }
         })
     }
