@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -103,7 +104,6 @@ fun ChatListScreen(nav: Nav) {
                     IconButton(onClick = { searching = !searching; if (!searching) query = "" }) {
                         Icon(if (searching) Icons.Filled.Close else Icons.Filled.Search, null, tint = Color.White)
                     }
-                    IconButton(onClick = { nav.go(Screen.Settings) }) { Icon(Icons.Filled.Menu, null, tint = Color.White) }
                 }
             )
             if (searching) OutlinedTextField(
@@ -167,14 +167,12 @@ fun ChatListScreen(nav: Nav) {
                         }
                     }
                 }
+                item { Spacer(Modifier.height(LocalBottomInset.current)) }
             }
         }
-        Box(Modifier.align(Alignment.BottomEnd).padding(18.dp)) {
-            FloatingActionButton(
-                onClick = { fabMenu = true },
-                containerColor = Color(t.accent),
-                shape = CircleShape
-            ) { Icon(Icons.Filled.Edit, null, tint = Color.White) }
+        Box(Modifier.align(Alignment.BottomEnd).padding(end = 18.dp, bottom = 18.dp + LocalBottomInset.current - 24.dp)) {
+            // Стеклянная кнопка. Размытие фона здесь не включаем: кнопка сама внутри размываемого экрана
+            GlassFab(null, Icons.Filled.Edit) { fabMenu = true }
             DropdownMenu(expanded = fabMenu, onDismissRequest = { fabMenu = false }) {
                 DropdownMenuItem(text = { Text(s["new_chat"]) }, leadingIcon = { Icon(Icons.Filled.Person, null) },
                     onClick = { fabMenu = false; nav.go(Screen.NewChat) })

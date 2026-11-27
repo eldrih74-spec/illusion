@@ -1,0 +1,298 @@
+package com.illusion.messenger.ui
+
+import android.graphics.Bitmap
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.PhotoCamera
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.runtime.rememberCoroutineScope
+import com.illusion.messenger.data.Avatars
+import com.illusion.messenger.media.Images
+import java.io.ByteArrayOutputStream
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import android.net.Uri
+import androidx.compose.foundation.Image
+import androidx.compose.material.icons.filled.Videocam
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Slider
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import kotlinx.coroutines.delay
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Group
+import androidx.compose.material.icons.filled.PersonAdd
+import androidx.compose.material.icons.filled.Public
+import androidx.compose.material.icons.filled.Wifi
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.illusion.messenger.IllusionApp
+import com.illusion.messenger.i18n.LocalStrings
+import com.illusion.messenger.p2p.P2PNode
+import com.illusion.messenger.theme.LocalAppTheme
+
+// ============================== Контакты ==============================
+@Composable
+fun ContactsScreen(nav: Nav) {
+    val store = IllusionApp.instance.store
+    val s = LocalStrings.current
+    val t = LocalAppTheme.current
+    val contacts = store.peers.filter { it.contact }.sortedWith(
+        compareByDescending<com.illusion.messenger.data.Peer> { store.online[it.id] == true }.thenBy { it.name.lowercase() })
+
+    Column(Modifier.fillMaxSize()) {
+        TgTopBar(s["tab_contacts"])
+        LazyColumn(Modifier.fillMaxSize()) {
+            item {
+                SettingsItem(Icons.Filled.PersonAdd, s["new_chat"]) { nav.go(Screen.NewChat) }
+                SettingsItem(Icons.Filled.Group, s["new_group"]) { nav.go(Screen.NewGroup) }
+                HorizontalDivider(thickness = 0.5.dp, color = Color(t.secondary).copy(alpha = 0.2f))
+            }
+            if (contacts.isEmpty()) item {
+                Text(s["contacts_empty"], color = Color(t.secondary), textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth().padding(32.dp))
+            }
+            items(contacts, key = { it.id }) { p ->
+                val online = store.online[p.id] == true
+                Row(
+                    Modifier.fillMaxWidth().clickable { nav.go(Screen.Chat(p.id)) }.padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Avatar(p.name, p.id, 46.dp, online)
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(p.name + if (p.verified) " ✔" else "", color = Color(t.text), fontWeight = FontWeight.SemiBold,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(if (online) s["online"] else s["offline"], color = Color(if (online) t.accent else t.secondary), fontSize = 13.sp)
+                    }
+                }
+            }
+            item { Spacer(Modifier.height(LocalBottomInset.current)) }
+        }
+    }
+}
+
+// ============================== Профиль ==============================
+@Composable
+fun ProfileScreen(nav: Nav) {
+    val app = IllusionApp.instance
+    val store = app.store
+    val node = app.node
+    val s = LocalStrings.current
+    val t = LocalAppTheme.current
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var name by remember { mutableStateOf(store.myName) }
+    var avatarMenu by remember { mutableStateOf(false) }
+    var avatarBusy by remember { mutableStateOf(false) }
+    val hasAvatar = (Avatars.version[store.myId] ?: 0).let { Avatars.has(store.myId) }
+
+    // Видео-аватарка
+    var videoUri by remember { mutableStateOf<Uri?>(null) }
+    var videoDur by remember { mutableLongStateOf(0L) }
+    var videoStart by remember { mutableLongStateOf(0L) }
+    var videoThumb by remember { mutableStateOf<ImageBitmap?>(null) }
+    var videoBusy by remember { mutableStateOf(false) }
+    var videoProgress by remember { mutableFloatStateOf(0f) }
+    val pickVideo = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) { videoDur = 0L; videoStart = 0L; videoThumb = null; videoUri = uri }
+    }
+    LaunchedEffect(videoUri) {
+        val u = videoUri ?: return@LaunchedEffect
+        videoDur = withContext(Dispatchers.IO) { Avatars.videoDurationMs(ctx, u) }
+        if (videoDur <= 0L) { toast(ctx, s["video_failed"]); videoUri = null }
+    }
+    LaunchedEffect(videoUri, videoStart) {
+        val u = videoUri ?: return@LaunchedEffect
+        delay(250)        // пока двигают ползунок — не дёргаем декодер на каждый шаг
+        videoThumb = withContext(Dispatchers.IO) { Avatars.videoFrame(ctx, u, videoStart, 320)?.asImageBitmap() }
+    }
+
+    val pickAvatar = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) scope.launch {
+            avatarBusy = true
+            val ok = withContext(Dispatchers.IO) {
+                val sq = Images.loadSquare(ctx, uri, Avatars.SIZE) ?: return@withContext false
+                val jpg = ByteArrayOutputStream().also { sq.compress(Bitmap.CompressFormat.JPEG, 85, it) }.toByteArray()
+                Avatars.save(store.myId, jpg)
+            }
+            avatarBusy = false
+            if (ok) { node.broadcastAvatar(); toast(ctx, s["avatar_saved"]) } else toast(ctx, s["photo_failed"])
+        }
+    }
+
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+        // Шапка профиля: большой аватар на фоне основного цвета
+        Box(Modifier.fillMaxWidth().background(Color(t.primary)).padding(top = 28.dp, bottom = 22.dp),
+            contentAlignment = Alignment.Center) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Box {
+                    Box(Modifier.clip(CircleShape).clickable(enabled = !avatarBusy) { avatarMenu = true }) {
+                        Avatar(store.myName, store.myId, 96.dp)
+                    }
+                    // Значок камеры: подсказка, что фото можно сменить
+                    Box(
+                        Modifier.align(Alignment.BottomEnd).size(30.dp).clip(CircleShape)
+                            .background(Color(t.accent)).border(2.dp, Color(t.primary), CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (avatarBusy) CircularProgressIndicator(Modifier.size(14.dp), color = Color.White, strokeWidth = 2.dp)
+                        else Icon(Icons.Filled.PhotoCamera, null, tint = Color.White, modifier = Modifier.size(16.dp))
+                    }
+                    DropdownMenu(expanded = avatarMenu, onDismissRequest = { avatarMenu = false }) {
+                        DropdownMenuItem(text = { Text(s["avatar_change"]) }, leadingIcon = { Icon(Icons.Filled.PhotoCamera, null) },
+                            onClick = {
+                                avatarMenu = false
+                                pickAvatar.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                            })
+                        DropdownMenuItem(text = { Text(s["avatar_video"]) }, leadingIcon = { Icon(Icons.Filled.Videocam, null) },
+                            onClick = {
+                                avatarMenu = false
+                                pickVideo.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
+                            })
+                        if (hasAvatar) DropdownMenuItem(text = { Text(s["avatar_remove"], color = Color(0xFFE53935)) },
+                            leadingIcon = { Icon(Icons.Filled.Delete, null, tint = Color(0xFFE53935)) },
+                            onClick = {
+                                avatarMenu = false
+                                Avatars.remove(store.myId); node.broadcastAvatar()
+                            })
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+                Text(store.myName, color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
+                Text(
+                    if (node.relay.status == "online") s["relay_online"] else s["tab_profile_local"],
+                    color = Color.White.copy(alpha = 0.75f), fontSize = 13.sp
+                )
+            }
+        }
+
+        SectionHeader(s["profile"])
+        Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+            OutlinedTextField(name, { name = it.take(40) }, label = { Text(s["my_name"]) }, singleLine = true, modifier = Modifier.weight(1f))
+            IconButton(onClick = { store.setName(name.trim()); node.broadcastName(); toast(ctx, s["save"] + " ✓") }) {
+                Icon(Icons.Filled.Check, null, tint = Color(t.accent))
+            }
+        }
+
+        SectionHeader(s["my_id"])
+        Row(
+            Modifier.padding(horizontal = 16.dp).fillMaxWidth().clip(RoundedCornerShape(14.dp))
+                .background(Color(t.bubbleIn)).padding(start = 14.dp, top = 6.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(store.myId, fontFamily = FontFamily.Monospace, fontSize = 13.sp, color = Color(t.text), modifier = Modifier.weight(1f))
+            IconButton(onClick = { copyToClipboard(ctx, store.myId); toast(ctx, s["copied"]) }) {
+                Icon(Icons.Filled.ContentCopy, null, tint = Color(t.accent))
+            }
+        }
+        Text(s["my_id_hint"], color = Color(t.secondary), fontSize = 13.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
+
+        SectionHeader(s["network"])
+        SettingsItem(Icons.Filled.Wifi, s["my_address"],
+            node.myAddresses().joinToString(", ") { "$it:${P2PNode.PORT}" }.ifEmpty { s["no_network"] }) {}
+        SettingsItem(Icons.Filled.Public, s["relay_server"],
+            node.relayUrl.ifEmpty { s["relay_off"] }) { nav.go(Screen.Settings) }
+
+        Spacer(Modifier.height(LocalBottomInset.current + 16.dp))
+    }
+
+    videoUri?.let { vu ->
+        AlertDialog(
+            onDismissRequest = { if (!videoBusy) videoUri = null },
+            title = { Text(s["video_avatar"]) },
+            text = {
+                Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
+                    Box(Modifier.size(160.dp).clip(CircleShape).background(Color(t.bubbleIn)), contentAlignment = Alignment.Center) {
+                        val th = videoThumb
+                        if (th != null) Image(th, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                        else CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    Text(s["video_avatar_hint"], color = Color(t.secondary), fontSize = 13.sp, textAlign = TextAlign.Center)
+                    val maxStart = (videoDur - Avatars.ANIM_MS).coerceAtLeast(0L)
+                    if (maxStart > 0L) {
+                        Slider(
+                            value = videoStart.toFloat().coerceIn(0f, maxStart.toFloat()),
+                            onValueChange = { videoStart = it.toLong() },
+                            valueRange = 0f..maxStart.toFloat(),
+                            enabled = !videoBusy
+                        )
+                        Text(formatDuration(videoStart) + " – " + formatDuration(minOf(videoStart + Avatars.ANIM_MS, videoDur)),
+                            color = Color(t.text), fontSize = 13.sp)
+                    }
+                    if (videoBusy) {
+                        Spacer(Modifier.height(8.dp))
+                        Text(s["processing"] + " " + (videoProgress * 100).toInt() + "%", color = Color(t.accent), fontSize = 13.sp)
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(enabled = !videoBusy && videoDur > 0L, onClick = {
+                    scope.launch {
+                        videoBusy = true; videoProgress = 0f
+                        val ok = withContext(Dispatchers.IO) {
+                            val data = Avatars.encodeVideo(ctx, vu, videoStart) { p -> videoProgress = p } ?: return@withContext false
+                            Avatars.saveAnim(store.myId, data)
+                        }
+                        videoBusy = false
+                        if (ok) { videoUri = null; node.broadcastAvatar(); toast(ctx, s["avatar_saved"]) }
+                        else toast(ctx, s["video_failed"])
+                    }
+                }) { Text(s["save"]) }
+            },
+            dismissButton = { TextButton(enabled = !videoBusy, onClick = { videoUri = null }) { Text(s["cancel"]) } }
+        )
+    }
+}

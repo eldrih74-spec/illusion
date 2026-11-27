@@ -13,7 +13,10 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.unit.dp
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
@@ -36,6 +39,8 @@ import com.illusion.messenger.theme.IllusionMaterialTheme
 
 sealed interface Screen {
     data object Chats : Screen
+    data object Contacts : Screen
+    data object Profile : Screen
     data class Chat(val peerId: String) : Screen
     data object NewChat : Screen
     data object Settings : Screen
@@ -57,6 +62,10 @@ class Nav {
     fun go(s: Screen) { stack.add(s) }
     fun replace(s: Screen) { stack[stack.lastIndex] = s }
     fun back() { if (stack.size > 1) stack.removeAt(stack.lastIndex) }
+    /** Переключить вкладку нижней панели: стек начинается заново с неё. */
+    fun tab(s: Screen) { stack.clear(); stack.add(s) }
+    /** На корне стоит вкладка — показываем нижнюю панель. */
+    val onTabRoot: Boolean get() = stack.size == 1 && Tab.of(stack[0]) != null
 }
 
 class MainActivity : ComponentActivity() {
@@ -122,9 +131,17 @@ class MainActivity : ComponentActivity() {
                         LockScreen()
                     } else {
                         BackHandler(enabled = nav.stack.size > 1) { nav.back() }
-                        Surface(Modifier.fillMaxSize(), color = Color(theme.background)) {
+                        // С другой вкладки «Назад» ведёт на «Чаты», как в Telegram
+                        BackHandler(enabled = nav.stack.size == 1 && nav.top != Screen.Chats) { nav.tab(Screen.Chats) }
+                        val glass = rememberGlassState()
+                        val showBar = nav.onTabRoot
+                        Box(Modifier.fillMaxSize()) {
+                        CompositionLocalProvider(LocalBottomInset provides if (showBar) (BOTTOM_BAR_HEIGHT + 40).dp else 0.dp) {
+                        Surface(Modifier.fillMaxSize().glassSource(glass), color = Color(theme.background)) {
                             when (val sc = nav.top) {
                                 Screen.Chats -> ChatListScreen(nav)
+                                Screen.Contacts -> ContactsScreen(nav)
+                                Screen.Profile -> ProfileScreen(nav)
                                 is Screen.Chat -> key(sc.peerId) { ChatScreen(nav, sc.peerId) }
                                 Screen.NewChat -> NewChatScreen(nav)
                                 Screen.Settings -> SettingsScreen(nav)
@@ -138,6 +155,14 @@ class MainActivity : ComponentActivity() {
                                 Screen.NewGroup -> NewGroupScreen(nav)
                                 is Screen.GroupInfo -> key(sc.id) { GroupInfoScreen(nav, sc.id) }
                             }
+                        }
+                        }
+                        if (showBar) {
+                            val unread = app.store.unread.values.sum()
+                            GlassBottomBar(glass, Tab.of(nav.top) ?: Tab.CHATS, unread, Modifier.align(Alignment.BottomCenter)) { tab ->
+                                if (nav.top != tab.screen) nav.tab(tab.screen)
+                            }
+                        }
                         }
                     }
                 }

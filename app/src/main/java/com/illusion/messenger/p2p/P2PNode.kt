@@ -34,6 +34,7 @@ import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.net.Inet4Address
+import com.illusion.messenger.data.Avatars
 import java.net.InetSocketAddress
 import java.net.NetworkInterface
 import java.net.ServerSocket
@@ -381,6 +382,7 @@ class P2PNode(private val context: Context, private val store: Store, private va
     private fun onConnected(pid: String) {
         io.execute {
             val s = sessions[pid] ?: return@execute
+            runCatching { s.send(avatarHashMsg()) }   // старые версии просто проигнорируют
             outbox[pid]?.let { q ->
                 while (true) {
                     val o = q.peek() ?: break
@@ -435,6 +437,20 @@ class P2PNode(private val context: Context, private val store: Store, private va
 
     fun broadcastName() {
         io.execute { sessions.values.forEach { s -> runCatching { s.send(JSONObject().put("t", "name").put("name", store.myName)) } } }
+    }
+
+    /** Аватарка: при подключении шлём только хэш; картинку — если собеседник попросит (у него другая). */
+    private fun avatarHashMsg() = JSONObject().put("t", "avatar_h").put("h", Avatars.hash(store.myId))
+    private fun avatarMsg(): JSONObject {
+        val b = Avatars.bytes(store.myId)
+        val a = Avatars.animBytes(store.myId)
+        return JSONObject().put("t", "avatar").put("data", if (b == null) "" else b64(b))
+            .put("anim", if (a == null) "" else b64(a))
+    }
+
+    /** Своя аватарка изменилась — сообщаем всем, кто сейчас на связи. */
+    fun broadcastAvatar() {
+        io.execute { val m = avatarHashMsg(); sessions.values.forEach { s -> runCatching { s.send(m) } } }
     }
 
     private fun deliver(m: ChatMessage) {
@@ -893,6 +909,23 @@ class P2PNode(private val context: Context, private val store: Store, private va
                     store.group(gid)?.let { g -> if (pid in g.members) store.updateGroup(gid) { it.copy(members = it.members - pid) } }
                 }
                 "name" -> store.touchPeer(pid, m.optString("name").take(40).ifEmpty { null }, null, null)
+                "avatar_h" -> {
+                    val h = m.optString("h")
+                    when {
+                        h.isEmpty() -> Avatars.remove(pid)
+                        h != Avatars.hash(pid) -> send(JSONObject().put("t", "avatar_req"))
+                    }
+                }
+                "avatar_req" -> send(avatarMsg())
+                "avatar" -> {
+                    val d = m.optString("data")
+                    val a = m.optString("anim")
+                    when {
+                        d.isEmpty() && a.isEmpty() -> Avatars.remove(pid)
+                        a.isNotEmpty() && a.length <= Avatars.MAX_ANIM_BYTES * 4 / 3 + 16 -> runCatching { Avatars.saveAnim(pid, unb64(a)) }
+                        d.isNotEmpty() && d.length <= Avatars.MAX_BYTES * 4 / 3 + 16 -> runCatching { Avatars.save(pid, unb64(d)) }
+                    }
+                }
                 else -> if (t.startsWith("call")) callHandler?.invoke(pid, m)
             }
         }

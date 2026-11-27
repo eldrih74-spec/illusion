@@ -4,6 +4,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.widget.Toast
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -34,6 +35,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -41,14 +43,19 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.illusion.messenger.data.Avatars
 import com.illusion.messenger.i18n.LocalStrings
 import com.illusion.messenger.theme.LocalAppTheme
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -92,11 +99,32 @@ fun avatarColor(id: String) = Color(avatarPalette[(id.hashCode() and 0x7fffffff)
 fun initials(name: String) = name.trim().split(" ").filter { it.isNotEmpty() }.take(2)
     .joinToString("") { it.first().uppercase() }.ifEmpty { "?" }
 
+/** Кадры видео-аватарки (грузятся в фоне); null — нет видео или анимация выключена. */
+@Composable
+fun rememberAnimAvatar(id: String): Avatars.AnimAvatar? {
+    val v = Avatars.version[id] ?: 0
+    val on = Avatars.animate
+    val st = produceState(if (on) Avatars.cachedAnim(id) else null, id, v, on) {
+        value = if (on && Avatars.hasAnim(id)) withContext(Dispatchers.IO) { Avatars.loadAnim(id) } else null
+    }
+    return st.value
+}
+
 @Composable
 fun Avatar(name: String, id: String, size: Dp = 52.dp, online: Boolean = false) {
     val t = LocalAppTheme.current
     Box(Modifier.size(size)) {
-        Box(Modifier.fillMaxSize().clip(CircleShape).background(avatarColor(id)), contentAlignment = Alignment.Center) {
+        val anim = rememberAnimAvatar(id)
+        val photo = if (anim == null) Avatars.image(id) else null
+        if (anim != null) {
+            val frame by produceState(0, anim) {
+                val d = (1000L / anim.fps).coerceAtLeast(16L)
+                while (true) { delay(d); value = (value + 1) % anim.frames.size }
+            }
+            Image(anim.frames[frame.coerceIn(0, anim.frames.lastIndex)], null, contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize().clip(CircleShape))
+        } else if (photo != null) Image(photo, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize().clip(CircleShape))
+        else Box(Modifier.fillMaxSize().clip(CircleShape).background(avatarColor(id)), contentAlignment = Alignment.Center) {
             Text(initials(name), color = Color.White, fontWeight = FontWeight.Bold, fontSize = (size.value * 0.38f).sp)
         }
         if (online) Box(

@@ -18,6 +18,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import com.illusion.messenger.backup.Backup
+import com.illusion.messenger.data.Avatars
 import com.illusion.messenger.media.Images
 import com.illusion.messenger.service.IllusionService
 import kotlinx.coroutines.Dispatchers
@@ -51,6 +52,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.EmojiEmotions
 import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Wifi
@@ -123,9 +125,10 @@ fun SettingsScreen(nav: Nav) {
     }
 
     Column(Modifier.fillMaxSize()) {
-        TgTopBar(s["settings"], onBack = { nav.back() })
+        TgTopBar(s["settings"], onBack = if (nav.stack.size > 1) ({ nav.back() }) else null)
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-            Row(Modifier.fillMaxWidth().background(Color(t.primary)).padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth().background(Color(t.primary)).clickable { nav.tab(Screen.Profile) }.padding(16.dp),
+                verticalAlignment = Alignment.CenterVertically) {
                 Avatar(store.myName, store.myId, 64.dp)
                 Spacer(Modifier.width(14.dp))
                 Column {
@@ -180,6 +183,7 @@ fun SettingsScreen(nav: Nav) {
             SectionHeader(s["appearance"])
             SettingsItem(Icons.Filled.Palette, s["themes"], app.themes.current.name) { nav.go(Screen.Themes) }
             SettingsItem(Icons.Filled.Language, s["languages"], app.langs.current.name) { nav.go(Screen.Languages) }
+            SwitchItem(Icons.Filled.Movie, s["anim_avatars"], s["anim_avatars_hint"], Avatars.animate) { Avatars.animate = it }
             SettingsItem(Icons.Filled.Wallpaper, s["wallpaper"], if (app.themes.wallpaper != null) "✓" else null) {
                 wpLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
             }
@@ -222,7 +226,7 @@ fun SettingsScreen(nav: Nav) {
                     checking = false
                 }
             }
-            Spacer(Modifier.height(24.dp))
+            Spacer(Modifier.height(24.dp + LocalBottomInset.current))
         }
     }
 

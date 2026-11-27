@@ -2,6 +2,7 @@ package com.illusion.messenger
 
 import android.app.Application
 import com.illusion.messenger.call.CallManager
+import com.illusion.messenger.data.Avatars
 import com.illusion.messenger.data.Store
 import com.illusion.messenger.i18n.LangManager
 import com.illusion.messenger.notify.Notifier
@@ -26,6 +27,7 @@ class IllusionApp : Application() {
     override fun onCreate() {
         super.onCreate()
         instance = this
+        Avatars.init(this)
         store = Store(this)
         themes = ThemeManager(this)
         langs = LangManager(this)
