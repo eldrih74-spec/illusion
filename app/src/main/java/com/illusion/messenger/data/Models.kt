@@ -48,7 +48,8 @@ data class ChatMessage(
     val pendingTo: List<String> = emptyList(),        // кому из группы ещё не доставлено (я автор или пересыльщик)
     val sig: String? = null,                          // подпись автора (группы, 1.3+) — защищает от подделки при пересылке
     val ttlSec: Int = 0,                              // исходный таймер исчезновения (входит в подпись)
-    val origText: String? = null                      // исходный текст, если сообщение отредактировано
+    val origText: String? = null,                     // исходный текст, если сообщение отредактировано
+    val fwdFrom: String? = null                       // «Переслано от …» — имя автора оригинала
 )
 
 data class CustomEmoji(val code: String, val file: String)

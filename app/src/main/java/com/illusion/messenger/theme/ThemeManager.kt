@@ -12,6 +12,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
@@ -100,7 +101,90 @@ class ThemeManager(context: Context) {
     }
     fun setDim(v: Float) { wallpaperDim = v; prefs.edit().putFloat("wp_dim", v).apply() }
 
-    init { load() }
+    // ---------- Оформление отдельных чатов ----------
+    /**
+     * Своё оформление чата. themeId == null — тема как во всём приложении.
+     * wallpaper == null и noWallpaper == false — обои как во всём приложении.
+     */
+    data class ChatLook(
+        val themeId: String? = null,
+        val wallpaper: String? = null,
+        val dim: Float = 0.15f,
+        val noWallpaper: Boolean = false
+    ) {
+        val isDefault get() = themeId == null && wallpaper == null && !noWallpaper
+    }
+
+    val chatLooks = mutableStateMapOf<String, ChatLook>()
+
+    fun look(chatId: String): ChatLook = chatLooks[chatId] ?: ChatLook()
+
+    /** Тема чата: своя, если выбрана и ещё существует, иначе общая. */
+    fun themeFor(chatId: String): IllusionTheme =
+        chatLooks[chatId]?.themeId?.let { id -> themes.firstOrNull { it.id == id } } ?: current
+
+    fun wallpaperFor(chatId: String): File? {
+        val l = chatLooks[chatId]
+        if (l?.noWallpaper == true) return null
+        l?.wallpaper?.let { n -> File(dir, n).takeIf { it.exists() }?.let { return it } }
+        return wallpaperFile()
+    }
+
+    fun dimFor(chatId: String): Float = chatLooks[chatId]?.takeIf { it.wallpaper != null }?.dim ?: wallpaperDim
+
+    private fun updateLook(chatId: String, f: (ChatLook) -> ChatLook) {
+        val n = f(look(chatId))
+        if (n.isDefault) chatLooks.remove(chatId) else chatLooks[chatId] = n
+        persistLooks()
+    }
+
+    fun setChatTheme(chatId: String, themeId: String?) = updateLook(chatId) { it.copy(themeId = themeId) }
+
+    fun setChatWallpaper(chatId: String, bytes: ByteArray) {
+        look(chatId).wallpaper?.let { File(dir, it).delete() }
+        val n = "chatwp_${chatId.hashCode().toUInt()}_${System.currentTimeMillis()}.jpg"
+        File(dir, n).writeBytes(bytes)
+        updateLook(chatId) { it.copy(wallpaper = n, noWallpaper = false) }
+    }
+
+    /** none = true — в чате без обоев; false — обои как во всём приложении. */
+    fun clearChatWallpaper(chatId: String, none: Boolean) {
+        look(chatId).wallpaper?.let { File(dir, it).delete() }
+        updateLook(chatId) { it.copy(wallpaper = null, noWallpaper = none) }
+    }
+
+    fun setChatDim(chatId: String, v: Float) = updateLook(chatId) { it.copy(dim = v) }
+
+    fun resetChat(chatId: String) {
+        look(chatId).wallpaper?.let { File(dir, it).delete() }
+        chatLooks.remove(chatId); persistLooks()
+    }
+
+    private fun persistLooks() {
+        val o = JSONObject()
+        chatLooks.forEach { (id, l) ->
+            o.put(id, JSONObject().put("theme", l.themeId ?: "").put("wp", l.wallpaper ?: "")
+                .put("dim", l.dim.toDouble()).put("none", l.noWallpaper))
+        }
+        prefs.edit().putString("chat_looks", o.toString()).apply()
+    }
+
+    private fun loadLooks() {
+        runCatching {
+            val o = JSONObject(prefs.getString("chat_looks", null) ?: return)
+            o.keys().forEach { id ->
+                val j = o.getJSONObject(id)
+                chatLooks[id] = ChatLook(
+                    themeId = j.optString("theme").ifEmpty { null },
+                    wallpaper = j.optString("wp").ifEmpty { null }?.takeIf { File(dir, it).exists() },
+                    dim = j.optDouble("dim", 0.15).toFloat(),
+                    noWallpaper = j.optBoolean("none", false)
+                )
+            }
+        }
+    }
+
+    init { load(); loadLooks() }
 
     fun select(id: String) { currentId = id; prefs.edit().putString("current", id).apply() }
 

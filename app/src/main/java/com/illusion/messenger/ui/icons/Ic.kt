@@ -128,6 +128,12 @@ object Ic {
     val Movie: ImageVector get() = get("Movie")
     val MusicNote: ImageVector get() = get("MusicNote")
     val Notifications: ImageVector get() = get("Notifications")
+    val Info: ImageVector get() = get("Info")
+    val Pin: ImageVector get() = get("Pin")
+    val PinOff: ImageVector get() = get("PinOff")
+    val Forward: ImageVector get() = get("Forward")
+    val ChevronRight: ImageVector get() = get("ChevronRight")
+    val NotificationsOff: ImageVector get() = get("NotificationsOff")
     val Palette: ImageVector get() = get("Palette")
     val Password: ImageVector get() = get("Password")
     val Pause: ImageVector get() = get("Pause", emphasized = true)
@@ -192,7 +198,13 @@ object Ic {
         "MoreVert" to listOf(P("M12 4.0a1.5 1.5 0 1 1 0 3.0a1.5 1.5 0 1 1 0 -3.0z", 'D'), P("M12 10.5a1.5 1.5 0 1 1 0 3.0a1.5 1.5 0 1 1 0 -3.0z", 'D'), P("M12 17.0a1.5 1.5 0 1 1 0 3.0a1.5 1.5 0 1 1 0 -3.0z", 'D')),
         "Movie" to listOf(P("M3.5 9.5h17v9a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z", 'S'), P("M3.6 9.5l-.4-2.4a1.8 1.8 0 0 1 1.5-2.1l12.5-2.1a1.8 1.8 0 0 1 2.1 1.5l.4 2.4z", 'S'), P("M8.2 4.5l2.2 4.3M13.2 3.7l2.2 4.3", 'L')),
         "MusicNote" to listOf(P("M8 14.5a3 3 0 1 1 0 6a3 3 0 1 1 0 -6z", 'S'), P("M11 4.5l8 2v3.5l-8-2z", 'S'), P("M11 17.5V5", 'L')),
+        "Forward" to listOf(P("M14 5l6 6-6 6", 'L'), P("M20 11h-9.5c-3.9 0-6.5 2.6-6.5 7.5", 'L')),
+        "Pin" to listOf(P("M9 3.5h6l-.8 5.2 3.3 3.3v1.5h-11V12l3.3-3.3z", 'S'), P("M12 13.5V21", 'L')),
+        "PinOff" to listOf(P("M9 3.5h6l-.8 5.2 3.3 3.3v1.5h-11V12l3.3-3.3z", 'S'), P("M12 13.5V21", 'L'), P("M4 4l16 16", 'L')),
+        "Info" to listOf(P("M12 3a9 9 0 1 1 0 18a9 9 0 1 1 0-18z", 'S'), P("M12 11v5.5", 'L'), P("M12 7.6a1.2 1.2 0 1 1 0 2.4a1.2 1.2 0 1 1 0-2.4z", 'D')),
+        "ChevronRight" to listOf(P("M9.5 6l6 6-6 6", 'L')),
         "Notifications" to listOf(P("M12 3.5c-3.3 0-5.8 2.6-5.8 5.8v3.4L4.6 15.5c-.4.6 0 1.5.8 1.5h13.2c.8 0 1.2-.9.8-1.5l-1.6-2.8V9.3c0-3.2-2.5-5.8-5.8-5.8z", 'S'), P("M9.8 19.5a2.4 2.4 0 0 0 4.4 0", 'L')),
+        "NotificationsOff" to listOf(P("M12 3.5c-3.3 0-5.8 2.6-5.8 5.8v3.4L4.6 15.5c-.4.6 0 1.5.8 1.5h13.2c.8 0 1.2-.9.8-1.5l-1.6-2.8V9.3c0-3.2-2.5-5.8-5.8-5.8z", 'S'), P("M9.8 19.5a2.4 2.4 0 0 0 4.4 0", 'L'), P("M4 4l16 16", 'L')),
         "Palette" to listOf(P("M12 3a9 9 0 0 0 0 18c1.2 0 1.8-.9 1.8-1.8 0-.5-.2-.9-.5-1.2-.3-.3-.5-.7-.5-1.2 0-1 .8-1.8 1.8-1.8h2.1A4.3 4.3 0 0 0 21 10.7C21 6.4 17 3 12 3z", 'S'), P("M7.5 10.2a1.3 1.3 0 1 1 0 2.6a1.3 1.3 0 1 1 0 -2.6z", 'D'), P("M9.5 6.2a1.3 1.3 0 1 1 0 2.6a1.3 1.3 0 1 1 0 -2.6z", 'D'), P("M14.5 6.2a1.3 1.3 0 1 1 0 2.6a1.3 1.3 0 1 1 0 -2.6z", 'D')),
         "Password" to listOf(P("M4.5 7h15A2.5 2.5 0 0 1 22 9.5v5a2.5 2.5 0 0 1-2.5 2.5h-15A2.5 2.5 0 0 1 2 14.5v-5A2.5 2.5 0 0 1 4.5 7z", 'S'), P("M7 10.7a1.3 1.3 0 1 1 0 2.6a1.3 1.3 0 1 1 0 -2.6z", 'D'), P("M11.5 10.7a1.3 1.3 0 1 1 0 2.6a1.3 1.3 0 1 1 0 -2.6z", 'D'), P("M16 14.5h3", 'L')),
         "Pause" to listOf(P("M7 5h2.5a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1z", 'S'), P("M14.5 5H17a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1h-2.5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1z", 'S')),

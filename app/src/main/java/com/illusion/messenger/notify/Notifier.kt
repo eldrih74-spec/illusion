@@ -15,6 +15,9 @@ import android.net.Uri
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
+import androidx.core.app.Person
+import androidx.core.app.RemoteInput
+import androidx.core.graphics.drawable.IconCompat
 import androidx.core.content.ContextCompat
 import com.illusion.messenger.IllusionApp
 import com.illusion.messenger.R
@@ -32,7 +35,7 @@ object Notifier {
     private fun s() = Strings(IllusionApp.instance.langs.current.strings)
 
     // ---------- Звук уведомлений ----------
-    /** Ключ звука → файл в res/raw (0 — системный звук или без звука). */
+    /** Встроенные звуки: ключ → файл в res/raw (0 — системный звук или без звука). */
     val SOUNDS: List<Pair<String, Int>> = listOf(
         "illusion" to R.raw.notif_illusion,
         "crystal" to R.raw.notif_crystal,
@@ -43,31 +46,77 @@ object Notifier {
         "default" to 0,
         "silent" to 0
     )
+    /** Свой звук: ключ "file:<имя>", файл лежит в files/sounds. */
+    const val FILE_PREFIX = "file:"
+    const val MAX_SOUND_BYTES = 2L * 1024 * 1024
+    private const val CH_QUIET = "msg_quiet"       // без звука: звук играет само приложение
 
     private fun prefs(ctx: Context) = ctx.getSharedPreferences("illusion", Context.MODE_PRIVATE)
-    fun soundKey(ctx: Context): String =
-        prefs(ctx).getString("notif_sound", "illusion")?.takeIf { k -> SOUNDS.any { it.first == k } } ?: "illusion"
+    fun soundsDir(ctx: Context) = java.io.File(ctx.filesDir, "sounds").apply { mkdirs() }
 
-    fun soundUri(ctx: Context, key: String): Uri? = when (key) {
-        "silent" -> null
-        "default" -> RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+    private fun valid(ctx: Context, k: String?): Boolean = k != null &&
+        (SOUNDS.any { it.first == k } || (k.startsWith(FILE_PREFIX) && java.io.File(soundsDir(ctx), k.removePrefix(FILE_PREFIX)).exists()))
+
+    /** Общий звук всех чатов. */
+    fun soundKey(ctx: Context): String = prefs(ctx).getString("notif_sound", "illusion")?.takeIf { valid(ctx, it) } ?: "illusion"
+
+    /** Свой звук чата; null — как во всём приложении. */
+    fun chatSound(ctx: Context, chatId: String): String? =
+        prefs(ctx).getString("chat_sound_$chatId", null)?.takeIf { valid(ctx, it) }
+
+    fun setChatSound(ctx: Context, chatId: String, key: String?) {
+        prefs(ctx).edit().apply { if (key == null) remove("chat_sound_$chatId") else putString("chat_sound_$chatId", key) }.apply()
+    }
+
+    /** Подпись звука для экрана. */
+    fun soundLabel(key: String, s: Strings): String =
+        if (key.startsWith(FILE_PREFIX)) "🎵 " + key.removePrefix(FILE_PREFIX).substringBeforeLast('.') else s["sound_$key"]
+
+    /** Свои звуки, которые уже добавлены. */
+    fun customSounds(ctx: Context): List<String> =
+        soundsDir(ctx).listFiles()?.filter { it.isFile }?.sortedBy { it.name }?.map { FILE_PREFIX + it.name } ?: emptyList()
+
+    /** Скопировать выбранный аудиофайл к себе (до 2 МБ). Возвращает ключ или null. */
+    fun importSound(ctx: Context, uri: Uri): String? = runCatching {
+        val cr = ctx.contentResolver
+        val raw = cr.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
+            if (it.moveToFirst()) it.getString(0) else null
+        } ?: "sound.mp3"
+        val name = raw.replace(Regex("[^\\p{L}\\p{N}._ -]"), "_").take(60).ifBlank { "sound.mp3" }
+        val bytes = cr.openInputStream(uri)?.use { inp ->
+            val out = java.io.ByteArrayOutputStream(); val buf = ByteArray(16384); var total = 0L
+            while (true) { val n = inp.read(buf); if (n < 0) break; total += n; if (total > MAX_SOUND_BYTES) return null; out.write(buf, 0, n) }
+            out.toByteArray()
+        } ?: return null
+        java.io.File(soundsDir(ctx), name).writeBytes(bytes)
+        FILE_PREFIX + name
+    }.getOrNull()
+
+    fun soundUri(ctx: Context, key: String): Uri? = when {
+        key == "silent" -> null
+        key == "default" -> RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+        key.startsWith(FILE_PREFIX) -> Uri.fromFile(java.io.File(soundsDir(ctx), key.removePrefix(FILE_PREFIX)))
         else -> SOUNDS.firstOrNull { it.first == key }?.second?.takeIf { it != 0 }
             ?.let { Uri.parse("android.resource://${ctx.packageName}/$it") }
     }
 
     /**
-     * В Android 8+ звук канала после создания не меняется — поэтому на каждый звук свой канал,
-     * а старые удаляем. Настройки, которые пользователь сделал вручную для канала, при смене звука сбросятся.
+     * В Android 8+ звук канала после создания не меняется — поэтому для общего встроенного звука свой канал,
+     * а старые удаляем. Для звуков отдельных чатов и своих файлов — тихий канал, звук играет само приложение.
      */
-    private fun msgChannelId(ctx: Context) = "msg_" + soundKey(ctx)
+    private fun msgChannelId(ctx: Context): String = soundKey(ctx).let { if (it.startsWith(FILE_PREFIX)) CH_QUIET else "msg_$it" }
 
     private fun ensureMsgChannel(ctx: Context) {
         if (Build.VERSION.SDK_INT < 26) return
         val nm = ctx.getSystemService(NotificationManager::class.java)
+        if (nm.getNotificationChannel(CH_QUIET) == null)
+            nm.createNotificationChannel(NotificationChannel(CH_QUIET, s()["chats"], NotificationManager.IMPORTANCE_HIGH).apply {
+                setSound(null, null); enableVibration(true)
+            })
         val id = msgChannelId(ctx)
-        nm.notificationChannels.filter { (it.id == CH_MSG || it.id.startsWith("msg_")) && it.id != id }
+        nm.notificationChannels.filter { (it.id == CH_MSG || it.id.startsWith("msg_")) && it.id != id && it.id != CH_QUIET }
             .forEach { nm.deleteNotificationChannel(it.id) }
-        if (nm.getNotificationChannel(id) != null) return
+        if (id == CH_QUIET || nm.getNotificationChannel(id) != null) return
         nm.createNotificationChannel(NotificationChannel(id, s()["chats"], NotificationManager.IMPORTANCE_HIGH).apply {
             val uri = soundUri(ctx, soundKey(ctx))
             setSound(uri, if (uri == null) null else AudioAttributes.Builder()
@@ -83,15 +132,79 @@ object Notifier {
         ensureMsgChannel(ctx)
     }
 
-    private var previewing: android.media.Ringtone? = null
-    /** Проиграть звук (при выборе в настройках). */
-    fun preview(ctx: Context, key: String) {
-        runCatching { previewing?.stop() }
-        val uri = soundUri(ctx, key) ?: return
-        previewing = runCatching { RingtoneManager.getRingtone(ctx, uri)?.also { it.play() } }.getOrNull()
+    // ---------- Отключение уведомлений чата (как в Telegram) ----------
+    /** Чат → до какого момента без уведомлений (Long.MAX_VALUE — навсегда). Состояние Compose: списки обновляются сами. */
+    val muteUntil = androidx.compose.runtime.mutableStateMapOf<String, Long>()
+    const val FOREVER = Long.MAX_VALUE
+
+    private fun loadMutes(ctx: Context) {
+        val p = prefs(ctx); val now = System.currentTimeMillis()
+        p.all.forEach { (k, v) ->
+            if (k.startsWith("mute_") && v is Long) {
+                if (v == FOREVER || v > now) muteUntil[k.removePrefix("mute_")] = v else p.edit().remove(k).apply()
+            }
+        }
     }
 
+    fun isMuted(chatId: String): Boolean {
+        val u = muteUntil[chatId] ?: return false
+        return u == FOREVER || u > System.currentTimeMillis()
+    }
+
+    /** durationMs == null — навсегда. */
+    fun mute(ctx: Context, chatId: String, durationMs: Long?) {
+        val until = durationMs?.let { System.currentTimeMillis() + it } ?: FOREVER
+        muteUntil[chatId] = until
+        prefs(ctx).edit().putLong("mute_$chatId", until).apply()
+        cancel(ctx, chatId)
+    }
+
+    fun unmute(ctx: Context, chatId: String) {
+        muteUntil.remove(chatId)
+        prefs(ctx).edit().remove("mute_$chatId").apply()
+    }
+
+    /** «Без звука до 18:30» / «до 3 дек. 18:30» / «навсегда»; null — уведомления включены. */
+    fun muteLabel(chatId: String, s: Strings): String? {
+        if (!isMuted(chatId)) return null
+        val u = muteUntil[chatId] ?: return null
+        if (u == FOREVER) return s["mute_forever_label"]
+        val now = java.util.Calendar.getInstance(); val c = java.util.Calendar.getInstance().apply { timeInMillis = u }
+        val sameDay = now.get(java.util.Calendar.YEAR) == c.get(java.util.Calendar.YEAR) &&
+            now.get(java.util.Calendar.DAY_OF_YEAR) == c.get(java.util.Calendar.DAY_OF_YEAR)
+        val fmt = java.text.SimpleDateFormat(if (sameDay) "HH:mm" else "d MMM HH:mm", java.util.Locale.getDefault())
+        return s["mute_until"] + " " + fmt.format(java.util.Date(u))
+    }
+
+    private var player: android.media.MediaPlayer? = null
+
+    /** Проиграть звук. respectSilent — не играть в беззвучном режиме и при «Не беспокоить». */
+    fun play(ctx: Context, key: String, respectSilent: Boolean) {
+        val uri = soundUri(ctx, key) ?: return
+        if (respectSilent) {
+            val am = ctx.getSystemService(android.media.AudioManager::class.java)
+            if (am.ringerMode != android.media.AudioManager.RINGER_MODE_NORMAL) return
+            val nm = ctx.getSystemService(NotificationManager::class.java)
+            if (nm.currentInterruptionFilter > NotificationManager.INTERRUPTION_FILTER_ALL) return
+        }
+        runCatching { player?.release() }
+        player = runCatching {
+            android.media.MediaPlayer().apply {
+                setAudioAttributes(AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_NOTIFICATION_COMMUNICATION_INSTANT)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
+                setDataSource(ctx, uri)
+                setOnCompletionListener { mp -> mp.release(); if (player === mp) player = null }
+                prepare(); start()
+            }
+        }.getOrNull()
+    }
+
+    /** Проиграть звук при выборе в настройках. */
+    fun preview(ctx: Context, key: String) = play(ctx, key, respectSilent = false)
+
     fun init(ctx: Context) {
+        loadMutes(ctx)
         if (Build.VERSION.SDK_INT < 26) return
         val nm = ctx.getSystemService(NotificationManager::class.java)
         ensureMsgChannel(ctx)
@@ -123,29 +236,89 @@ object Notifier {
             .setContentIntent(openIntent(ctx, null))
             .build()
 
-    /** Уведомление о сообщении. При включённом ПИН-коде текст скрыт. */
+    // ---------- Сообщения ----------
+    const val ACTION_REPLY = "com.illusion.messenger.REPLY"
+    const val ACTION_READ = "com.illusion.messenger.READ"
+    const val KEY_REPLY = "reply_text"
+
+    private fun me(): Person = Person.Builder().setName(s()["you"]).setKey("me").build()
+
+    private fun personFor(id: String, name: String): Person {
+        val b = Person.Builder().setName(name).setKey(id)
+        runCatching {
+            val f = com.illusion.messenger.data.Avatars.file(id)
+            if (f.exists()) android.graphics.BitmapFactory.decodeFile(f.absolutePath)?.let { bmp ->
+                b.setIcon(IconCompat.createWithAdaptiveBitmap(android.graphics.Bitmap.createScaledBitmap(bmp, 128, 128, true)))
+            }
+        }
+        return b.build()
+    }
+
     @SuppressLint("MissingPermission")
-    fun message(ctx: Context, peerId: String, title: String, text: String) {
+    private fun activeStyle(ctx: Context, peerId: String): NotificationCompat.MessagingStyle? {
+        val nm = ctx.getSystemService(NotificationManager::class.java)
+        val n = nm.activeNotifications.firstOrNull { it.id == peerId.hashCode() }?.notification ?: return null
+        return NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(n)
+    }
+
+    private fun actionIntent(ctx: Context, action: String, peerId: String, mutable: Boolean): PendingIntent {
+        val i = Intent(ctx, NotifyActionReceiver::class.java).setAction(action).putExtra(EXTRA_PEER, peerId)
+        val flags = PendingIntent.FLAG_UPDATE_CURRENT or
+            if (mutable && Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else PendingIntent.FLAG_IMMUTABLE
+        return PendingIntent.getBroadcast(ctx, (action + peerId).hashCode(), i, flags)
+    }
+
+    /**
+     * Уведомление о сообщении: переписка в стиле мессенджера, кнопки «Ответить» и «Прочитано».
+     * При включённом ПИН-коде текст скрыт, а ответить из шторки нельзя.
+     * quiet = true — обновить уведомление без звука (после ответа из шторки).
+     */
+    @SuppressLint("MissingPermission")
+    fun message(ctx: Context, peerId: String, title: String, text: String, quiet: Boolean = false, fromMe: Boolean = false) {
         if (Build.VERSION.SDK_INT >= 33 &&
             ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
+        // Чат без уведомлений: ничего не показываем (непрочитанные всё равно считаются, как в Telegram)
+        if (!quiet && isMuted(peerId)) return
         val app = IllusionApp.instance
         val hidden = app.lock.enabled
-        val count = app.store.unread[peerId] ?: 1
-        val body = if (hidden) s()["new_message"] else if (count > 1) "$text  (+${count - 1})" else text
         ensureMsgChannel(ctx)
-        val n = NotificationCompat.Builder(ctx, msgChannelId(ctx))
+        val chatKey = chatSound(ctx, peerId)
+        val effective = chatKey ?: soundKey(ctx)
+        val manual = chatKey != null || effective.startsWith(FILE_PREFIX)
+        val channel = if (manual) CH_QUIET else msgChannelId(ctx)
+
+        val b = NotificationCompat.Builder(ctx, channel)
             .setSmallIcon(R.drawable.ic_notify)
-            .apply { if (Build.VERSION.SDK_INT < 26) setSound(soundUri(ctx, soundKey(ctx))) }
             .setColor(0xFF6FB7FF.toInt())
-            .setContentTitle(if (hidden) s()["app_name"] else title)
-            .setContentText(body)
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setAutoCancel(true)
+            .setOnlyAlertOnce(quiet)
             .setContentIntent(openIntent(ctx, peerId))
-            .build()
-        NotificationManagerCompat.from(ctx).notify(peerId.hashCode(), n)
+        if (quiet) b.setSilent(true)
+        if (Build.VERSION.SDK_INT < 26 && !manual && !quiet) b.setSound(soundUri(ctx, effective))
+
+        if (hidden) {
+            val count = app.store.unread[peerId] ?: 1
+            b.setContentTitle(s()["app_name"]).setContentText(s()["new_message"] + if (count > 1) " ($count)" else "")
+        } else {
+            val isGroup = app.store.isGroup(peerId)
+            val style = activeStyle(ctx, peerId) ?: NotificationCompat.MessagingStyle(me())
+            if (isGroup) { style.conversationTitle = app.store.chatName(peerId); style.isGroupConversation = true }
+            val senderName = if (isGroup) title.substringAfter(" · ") else title
+            style.addMessage(text, System.currentTimeMillis(), if (fromMe) null else personFor(if (isGroup) peerId + senderName else peerId, senderName))
+            while (style.messages.size > 8) style.messages.removeAt(0)
+            b.setStyle(style).setContentTitle(if (isGroup) app.store.chatName(peerId) else title).setContentText(text)
+            val remote = RemoteInput.Builder(KEY_REPLY).setLabel(s()["reply_hint"]).build()
+            b.addAction(NotificationCompat.Action.Builder(R.drawable.ic_notify, s()["reply"], actionIntent(ctx, ACTION_REPLY, peerId, true))
+                .addRemoteInput(remote).setAllowGeneratedReplies(true)
+                .setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_REPLY).setShowsUserInterface(false).build())
+            b.addAction(NotificationCompat.Action.Builder(R.drawable.ic_notify, s()["mark_read"], actionIntent(ctx, ACTION_READ, peerId, false))
+                .setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_MARK_AS_READ).setShowsUserInterface(false).build())
+        }
+        NotificationManagerCompat.from(ctx).notify(peerId.hashCode(), b.build())
+        if (manual && !quiet) play(ctx, effective, respectSilent = true)
     }
 
     fun cancel(ctx: Context, peerId: String) = NotificationManagerCompat.from(ctx).cancel(peerId.hashCode())

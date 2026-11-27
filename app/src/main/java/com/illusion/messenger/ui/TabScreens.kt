@@ -100,7 +100,7 @@ fun ContactsScreen(nav: Nav) {
                     Modifier.roundedRow().clickable { nav.go(Screen.Chat(p.id)) }.padding(horizontal = 8.dp, vertical = 7.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Avatar(p.name, p.id, 46.dp, online)
+                    Box(Modifier.clip(CircleShape).clickable { nav.go(Screen.UserProfile(p.id)) }) { Avatar(p.name, p.id, 46.dp, online) }
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
                         Text(p.name + if (p.verified) " ✔" else "", color = Color(t.text), fontWeight = FontWeight.SemiBold,

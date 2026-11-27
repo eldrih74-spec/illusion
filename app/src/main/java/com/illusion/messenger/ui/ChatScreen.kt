@@ -1,5 +1,35 @@
 package com.illusion.messenger.ui
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.ui.unit.Dp
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.foundation.layout.offset
+import kotlin.math.roundToInt
+import kotlinx.coroutines.CancellationException
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.draw.shadow
 import com.illusion.messenger.ui.icons.Ic
 import android.Manifest
 import android.app.Activity
@@ -109,6 +139,7 @@ import com.illusion.messenger.media.VoiceRecorder
 import com.illusion.messenger.notify.Notifier
 import com.illusion.messenger.p2p.P2PNode
 import com.illusion.messenger.security.Identity
+import com.illusion.messenger.theme.IllusionMaterialTheme
 import com.illusion.messenger.theme.LocalAppTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -125,6 +156,13 @@ val TIMER_OPTIONS = listOf(0 to "timer_off", 30 to "t_30s", 300 to "t_5m", 3600 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun ChatScreen(nav: Nav, peerId: String) {
+    // Своя тема чата (Оформление чата) действует только внутри этого экрана
+    IllusionMaterialTheme(IllusionApp.instance.themes.themeFor(peerId)) { ChatScreenBody(nav, peerId) }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun ChatScreenBody(nav: Nav, peerId: String) {
     val app = IllusionApp.instance
     val store = app.store
     val node = app.node
@@ -151,10 +189,24 @@ fun ChatScreen(nav: Nav, peerId: String) {
 
     var text by remember { mutableStateOf(TextFieldValue("")) }
     var panel by remember { mutableStateOf(false) }
+    var panelTab by remember { mutableIntStateOf(0) }
     var showInfo by remember { mutableStateOf(false) }
     var showTimer by remember { mutableStateOf(false) }
+    var showChatSound by remember { mutableStateOf(false) }
+    var showMute by remember { mutableStateOf(false) }
     var attachMenu by remember { mutableStateOf(false) }
     var menuFor by remember { mutableStateOf<ChatMessage?>(null) }
+    var menuRow by remember { mutableStateOf(Rect.Zero) }
+    // Выделение нескольких сообщений
+    val selected = remember(peerId) { mutableStateListOf<String>() }
+    var forwardList by remember { mutableStateOf<List<ChatMessage>?>(null) }
+    var deleteMany by remember { mutableStateOf(false) }
+    // Закреплённые
+    var pinIndex by remember(peerId) { mutableIntStateOf(Int.MAX_VALUE) }      // какое закреплённое показано (по умолчанию — последнее)
+    var showPinList by remember { mutableStateOf(false) }
+    var unpinAllAsk by remember { mutableStateOf(false) }
+    var highlightId by remember { mutableStateOf<String?>(null) }
+    var menuBubble by remember { mutableStateOf(Rect.Zero) }
     var replyTo by remember { mutableStateOf<ChatMessage?>(null) }
     var editing by remember { mutableStateOf<ChatMessage?>(null) }
     var searchMode by remember { mutableStateOf(false) }
@@ -170,13 +222,31 @@ fun ChatScreen(nav: Nav, peerId: String) {
     var lastTypingSent by remember { mutableLongStateOf(0L) }
     val listState = rememberLazyListState()
 
+    val selMsgs = allMsgs.filter { it.id in selected }
+    val selecting = selMsgs.isNotEmpty()
+    BackHandler(enabled = selecting) { selected.clear() }
+    /** Автор оригинала — для «Переслано от …». */
+    val authorOf: (ChatMessage) -> String = { mm ->
+        if (mm.outgoing) store.myName else if (isGroup) store.peer(mm.sender ?: "")?.name ?: "?" else peerName
+    }
+    val pinned = store.pinnedOf(peerId)
+    /** Прокрутить к сообщению и коротко подсветить его. */
+    fun jumpTo(id: String) {
+        if (searchMode) { searchMode = false; query = "" }
+        val idx = allMsgs.asReversed().indexOfFirst { it.id == id }
+        if (idx < 0) { toast(ctx, s["message_deleted"]); return }
+        scope.launch {
+            listState.animateScrollToItem(idx)
+            highlightId = id; delay(1400); if (highlightId == id) highlightId = null
+        }
+    }
     val msgs = if (searchMode && query.isNotBlank())
         allMsgs.filter { it.text.contains(query, true) || (it.fileName?.contains(query, true) == true) } else allMsgs
     val isTyping = (store.typing[peerId] ?: 0L) > now - 5000
 
     DisposableEffect(peerId) {
         store.activeChat = peerId
-        onDispose { store.activeChat = null; recorder.cancel(); AudioPlayer.stop() }
+        onDispose { store.activeChat = null; recorder.cancel(); AudioPlayer.stop(); node.stopActivity(peerId) }
     }
     LaunchedEffect(Unit) { while (true) { delay(1000); now = System.currentTimeMillis() } }
     LaunchedEffect(allMsgs.size, store.appForeground) {
@@ -186,6 +256,17 @@ fun ChatScreen(nav: Nav, peerId: String) {
             node.markRead(peerId, allMsgs.filter { !it.outgoing && it.status < MsgStatus.READ }.map { it.id })
         }
         if (allMsgs.isNotEmpty() && !searchMode) listState.animateScrollToItem(0)
+    }
+    // «Выбирает смайлик…» / «выбирает стикер…» — пока открыта панель (вкладка «Стикеры» — стикер)
+    LaunchedEffect(panel, panelTab, recording) {
+        while (panel && !recording) {
+            node.activity(peerId, if (panelTab == 2) "sticker" else "emoji")
+            delay(3000)
+        }
+    }
+    // «Записывает голосовое…» — пока идёт запись (удержание или закреплённая)
+    LaunchedEffect(recording) {
+        if (recording) node.startActivity(peerId, "voice", 30 * 60_000L) else node.stopActivity(peerId)
     }
     LaunchedEffect(text.text) {
         val n = System.currentTimeMillis()
@@ -205,16 +286,69 @@ fun ChatScreen(nav: Nav, peerId: String) {
         callPermissions.launch(need.toTypedArray())
     }
 
-    fun beginRecording() {
-        if (recorder.start()) { recStart = System.currentTimeMillis(); recElapsed = 0; recording = true }
+    // ---------- Голосовое: удерживайте кнопку, свайп вверх — закрепить, влево — отменить ----------
+    val haptic = LocalHapticFeedback.current
+    val density = LocalDensity.current
+    val recLockPx = with(density) { 80.dp.toPx() }
+    val recCancelPx = with(density) { 120.dp.toPx() }
+    var recHolding by remember { mutableStateOf(false) }
+    var recLocked by remember { mutableStateOf(false) }
+    var recDragX by remember { mutableFloatStateOf(0f) }
+    var recDragY by remember { mutableFloatStateOf(0f) }
+    var micCenter by remember { mutableStateOf(Offset.Zero) }
+
+    fun cancelRecording() {
+        recorder.cancel(); recording = false; recLocked = false; recHolding = false
+    }
+    fun stopAndSendRecording() {
+        val elapsed = System.currentTimeMillis() - recStart
+        val f = recorder.stop()
+        recording = false; recLocked = false; recHolding = false
+        if (f != null) { if (elapsed > 700) sendFile(f, MsgKind.VOICE, "m4a") else f.delete() }
     }
     val micPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) beginRecording() else toast(ctx, s["mic_permission"])
+        toast(ctx, if (granted) s["voice_hold"] else s["mic_permission"])
     }
-    fun startRecording() {
-        AudioPlayer.stop()
-        if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) beginRecording()
-        else micPermission.launch(Manifest.permission.RECORD_AUDIO)
+    val micGesture = Modifier.pointerInput(Unit) {
+        awaitEachGesture {
+            val down = awaitFirstDown()
+            down.consume()
+            if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                micPermission.launch(Manifest.permission.RECORD_AUDIO)
+                waitForUpOrCancellation()
+                return@awaitEachGesture
+            }
+            AudioPlayer.stop()
+            if (!recorder.start()) { toast(ctx, s["mic_permission"]); waitForUpOrCancellation(); return@awaitEachGesture }
+            recStart = System.currentTimeMillis(); recElapsed = 0; recording = true
+            recHolding = true; recLocked = false; recDragX = 0f; recDragY = 0f
+            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+            var outcome = 0                       // 0 — отпустили, 1 — отмена, 2 — закрепили
+            try {
+                while (true) {
+                    val ev = awaitPointerEvent()
+                    val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
+                    if (!ch.pressed) break
+                    val d = ch.position - down.position
+                    recDragX = d.x.coerceAtMost(0f)
+                    recDragY = d.y.coerceAtMost(0f)
+                    ch.consume()                  // свайп назад и список сообщений этот жест не получат
+                    if (-recDragY > recLockPx) { outcome = 2; break }
+                    if (-recDragX > recCancelPx) { outcome = 1; break }
+                }
+            } catch (e: CancellationException) {
+                outcome = 1; throw e
+            } finally {
+                recDragX = 0f; recDragY = 0f; recHolding = false
+                when (outcome) {
+                    2 -> { recLocked = true; haptic.performHapticFeedback(HapticFeedbackType.LongPress) }
+                    1 -> cancelRecording()
+                    else -> if (System.currentTimeMillis() - recStart < 400) {
+                        cancelRecording(); toast(ctx, s["voice_hold"])     // просто нажали — подсказываем
+                    } else stopAndSendRecording()
+                }
+            }
+        }
     }
 
     /** Забрать id ответа и сбросить панель ответа. */
@@ -230,6 +364,7 @@ fun ChatScreen(nav: Nav, peerId: String) {
     val videoLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
         val f = pendingVideoPath?.let { File(it) }
         pendingVideoPath = null
+        node.stopActivity(peerId)
         if (r.resultCode == Activity.RESULT_OK && f != null && f.exists() && f.length() > 0) {
             val reply = takeReply()
             scope.launch {
@@ -253,12 +388,13 @@ fun ChatScreen(nav: Nav, peerId: String) {
                 addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
             pendingVideoPath = f.absolutePath
+            node.startActivity(peerId, "video", 75_000L)      // «записывает видеосообщение…», пока открыта камера
             videoLauncher.launch(intent)
         } catch (e: ActivityNotFoundException) {
-            pendingVideoPath = null; toast(ctx, s["no_camera_app"])
+            pendingVideoPath = null; node.stopActivity(peerId); toast(ctx, s["no_camera_app"])
         } catch (e: Exception) {
             // SecurityException и прочее: не роняем приложение, а показываем причину
-            pendingVideoPath = null; toast(ctx, s["camera_failed"] + ": " + (e.message ?: e.javaClass.simpleName))
+            pendingVideoPath = null; node.stopActivity(peerId); toast(ctx, s["camera_failed"] + ": " + (e.message ?: e.javaClass.simpleName))
         }
     }
 
@@ -286,19 +422,33 @@ fun ChatScreen(nav: Nav, peerId: String) {
             }
         }
     }
+    // Файл сначала копируется во временную папку и показывается в предпросмотре; отправляется по кнопке
+    var pendingFile by remember { mutableStateOf<Pair<File, String>?>(null) }
     val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
-        if (uri != null) {
-            val reply = takeReply()
-            scope.launch {
-                val result = withContext(Dispatchers.IO) {
-                    val display = (Images.displayName(ctx, uri) ?: "file").replace('/', '_').take(120)
-                    val bytes = Images.readLimited(ctx, uri, P2PNode.MAX_MEDIA) ?: return@withContext null
-                    display to store.saveMedia(bytes, display.substringAfterLast('.', "bin"))
-                }
-                if (result == null) toast(ctx, s["file_too_large"])
-                else node.send(peerId, MsgKind.FILE, "", result.second, fileName = result.first, replyTo = reply)
+        if (uri != null) scope.launch {
+            val staged = withContext(Dispatchers.IO) {
+                val display = (Images.displayName(ctx, uri) ?: "file").replace('/', '_').replace('\\', '_').take(120)
+                val bytes = Images.readLimited(ctx, uri, P2PNode.MAX_MEDIA) ?: return@withContext null
+                val dir = File(ctx.cacheDir, "outgoing").apply { mkdirs() }
+                File(dir, "${System.currentTimeMillis()}_" + display.takeLast(60)).also { it.writeBytes(bytes) } to display
             }
+            if (staged == null) toast(ctx, s["file_too_large"]) else pendingFile = staged
         }
+    }
+    pendingFile?.let { (f, display) ->
+        SendFileDialog(f, display,
+            onSend = {
+                pendingFile = null
+                val reply = takeReply()
+                scope.launch {
+                    val name = withContext(Dispatchers.IO) {
+                        runCatching { store.saveMedia(f.readBytes(), display.substringAfterLast('.', "bin")) }.getOrNull().also { f.delete() }
+                    }
+                    if (name == null) toast(ctx, s["file_too_large"])
+                    else node.send(peerId, MsgKind.FILE, "", name, fileName = display, replyTo = reply)
+                }
+            },
+            onCancel = { f.delete(); pendingFile = null })
     }
 
     fun insert(str: String) {
@@ -316,26 +466,47 @@ fun ChatScreen(nav: Nav, peerId: String) {
         text = TextFieldValue("")
     }
 
-    Box(Modifier.fillMaxSize().background(Color(t.chatBg))) {
-        val wp = app.themes.wallpaperFile()
+    var boxOrigin by remember { mutableStateOf(Offset.Zero) }
+    Box(Modifier.fillMaxSize().background(Color(t.chatBg)).onGloballyPositioned { boxOrigin = it.boundsInRoot().topLeft }) {
+        val wp = app.themes.wallpaperFor(peerId)
         if (wp != null) {
             val img = remember(wp.absolutePath) { Images.load(wp, 1920) }
             if (img != null) Image(img, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = app.themes.wallpaperDim)))
+            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = app.themes.dimFor(peerId))))
         }
-        Column(Modifier.fillMaxSize()) {
-            TgTopBar(
+        val menuBlur by animateDpAsState(if (menuFor != null) 14.dp else 0.dp, label = "menuBlur")
+        Column(Modifier.fillMaxSize().then(if (menuBlur > 0.dp) Modifier.blur(menuBlur) else Modifier)) {
+            if (selecting) SelectionTopBar(
+                count = selMsgs.size,
+                canReply = selMsgs.size == 1 && group?.left != true && selMsgs[0].kind != MsgKind.CALL,
+                canCopy = selMsgs.all { it.kind == MsgKind.TEXT },
+                onClose = { selected.clear() },
+                onReply = { replyTo = selMsgs[0]; editing = null; selected.clear(); keyboard?.show() },
+                onCopy = {
+                    val txt = if (selMsgs.size == 1) selMsgs[0].text
+                              else selMsgs.sortedBy { it.ts }.joinToString("\n\n") { "[" + formatTime(it.ts) + "] " + authorOf(it) + ": " + it.text }
+                    copyToClipboard(ctx, txt); toast(ctx, s["copied"]); selected.clear()
+                }
+            ) else TgTopBar(
                 title = peerName + if (peer?.verified == true) " ✔" else "",
                 subtitle = when {
-                    isTyping && isGroup -> (store.typingWho[peerId] ?: "") + " " + s["typing"]
-                    isTyping -> s["typing"]
+                    isTyping -> activityText(peerId, isGroup, s)
                     isGroup -> s["members_count"] + ": " + (group?.members?.size ?: 0)
                     online -> s["online"]
                     else -> s["offline"]
-                } + if ((group?.disappearSec ?: peer?.disappearSec ?: 0) > 0) "  ⏱" else "",
+                } + (if ((group?.disappearSec ?: peer?.disappearSec ?: 0) > 0) "  ⏱" else "") +
+                    (if (Notifier.isMuted(peerId)) "  🔕" else ""),
                 onBack = { nav.back() },
+                onTitleClick = { if (isGroup) nav.go(Screen.GroupInfo(peerId)) else nav.go(Screen.UserProfile(peerId)) },
+                subtitleContent = if (isTyping) ({
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        ActivityLine(peerId, isGroup, s, Color.White.copy(alpha = 0.9f), 13.sp, Modifier.weight(1f, fill = false))
+                        if ((group?.disappearSec ?: peer?.disappearSec ?: 0) > 0) Text("  ⏱", color = Color.White.copy(alpha = 0.7f), fontSize = 13.sp)
+                        if (Notifier.isMuted(peerId)) Text("  🔕", color = Color.White.copy(alpha = 0.7f), fontSize = 13.sp)
+                    }
+                }) else null,
                 leading = {
-                    Box(Modifier.clickable { if (isGroup) nav.go(Screen.GroupInfo(peerId)) else showInfo = true }) {
+                    Box(Modifier.clickable { if (isGroup) nav.go(Screen.GroupInfo(peerId)) else nav.go(Screen.UserProfile(peerId)) }) {
                         Avatar(peerName, peerId, 38.dp)
                     }
                 },
@@ -356,6 +527,19 @@ fun ChatScreen(nav: Nav, peerId: String) {
                                 onClick = { chatMenu = false; searchMode = true; query = "" })
                             DropdownMenuItem(text = { Text(s["disappearing"]) }, leadingIcon = { Icon(Ic.Timer, null) },
                                 onClick = { chatMenu = false; showTimer = true })
+                            DropdownMenuItem(text = { Text(s["chat_look"]) }, leadingIcon = { Icon(Ic.Palette, null) },
+                                onClick = { chatMenu = false; nav.go(Screen.ChatLook(peerId)) })
+                            val mutedNow = Notifier.isMuted(peerId)
+                            DropdownMenuItem(text = { Text(if (mutedNow) s["unmute"] else s["mute_title"]) },
+                                leadingIcon = { Icon(if (mutedNow) Ic.Notifications else Ic.NotificationsOff, null) },
+                                onClick = {
+                                    chatMenu = false
+                                    if (mutedNow) { Notifier.unmute(ctx, peerId); toast(ctx, s["unmute_done"]) } else showMute = true
+                                })
+                            DropdownMenuItem(text = { Text(s["chat_sound"]) }, leadingIcon = { Icon(Ic.MusicNote, null) },
+                                onClick = { chatMenu = false; showChatSound = true })
+                            if (!isGroup) DropdownMenuItem(text = { Text(s["view_profile"]) }, leadingIcon = { Icon(Ic.AccountCircle, null) },
+                                onClick = { chatMenu = false; nav.go(Screen.UserProfile(peerId)) })
                             if (isGroup) DropdownMenuItem(text = { Text(s["group_info"]) }, leadingIcon = { Icon(Ic.Group, null) },
                                 onClick = { chatMenu = false; nav.go(Screen.GroupInfo(peerId)) })
                             else DropdownMenuItem(text = { Text(s["safety_code"]) }, leadingIcon = { Icon(Ic.Lock, null) },
@@ -368,6 +552,17 @@ fun ChatScreen(nav: Nav, peerId: String) {
                 query, { query = it }, singleLine = true, placeholder = { Text(s["search_in_chat"]) },
                 modifier = Modifier.fillMaxWidth().background(Color(t.background)).padding(8.dp)
             )
+            if (pinned.isNotEmpty() && !searchMode) {
+                val shown = pinIndex.coerceIn(0, pinned.lastIndex)
+                PinnedBar(pinned, shown, preview = { node.preview(it, s) },
+                    onClick = {
+                        jumpTo(pinned[shown].id)
+                        // следующее нажатие — к предыдущему закреплённому, после самого старого — снова к последнему
+                        pinIndex = if (shown == 0) pinned.lastIndex else shown - 1
+                    },
+                    onList = { showPinList = true },
+                    onUnpin = { node.pin(peerId, pinned[shown].id, on = false, forAll = true) })
+            }
             if (keyWarning != null) Surface(color = Color(0xFFB71C1C)) {
                 Column(Modifier.fillMaxWidth().padding(12.dp)) {
                     Text(s["key_changed"], color = Color.White, fontSize = 14.sp)
@@ -384,13 +579,32 @@ fun ChatScreen(nav: Nav, peerId: String) {
                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
             ) {
                 items(msgs.asReversed(), key = { it.id }) { m ->
-                    MessageBubble(m, nameOf, showSender = isGroup, onLongClick = { menuFor = m }, onOpenPhoto = { viewer = it })
+                    val isSel = m.id in selected
+                    val hl by animateFloatAsState(if (highlightId == m.id) 1f else 0f, tween(450), label = "hl")
+                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+                        .background(if (isSel) Color(t.accent).copy(alpha = 0.16f) else Color(t.accent).copy(alpha = 0.22f * hl)),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        SelectCheck(visible = selecting, checked = isSel)
+                        Box(Modifier.weight(1f)) {
+                            SwipeToReply(enabled = !selecting && m.kind != MsgKind.CALL && group?.left != true,
+                                onReply = { replyTo = m; editing = null; if (!panel) keyboard?.show() }) {
+                                MessageBubble(m, nameOf, showSender = isGroup,
+                                    onMenu = { row, bubble -> menuRow = row; menuBubble = bubble; menuFor = m },
+                                    onOpenPhoto = { viewer = it },
+                                    onLongPress = { haptic.performHapticFeedback(HapticFeedbackType.LongPress); if (!isSel) selected.add(m.id) })
+                            }
+                            // В режиме выделения любое нажатие по строке — отметить / снять отметку
+                            if (selecting) Box(Modifier.matchParentSize().pointerInput(m.id) {
+                                detectTapGestures(onTap = { if (m.id in selected) selected.remove(m.id) else selected.add(m.id) })
+                            })
+                        }
+                    }
                 }
             }
 
             // Панель ответа / редактирования
             val bar = editing ?: replyTo
-            if (bar != null) Surface(color = Color(t.background)) {
+            if (bar != null && !selecting) Surface(color = Color(t.background)) {
                 Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                     Icon(if (editing != null) Ic.Edit else Ic.Reply, null, tint = Color(t.accent))
                     Spacer(Modifier.width(10.dp))
@@ -408,74 +622,94 @@ fun ChatScreen(nav: Nav, peerId: String) {
                 }
             }
 
-            if (group?.left == true) {
+            if (selecting) {
+                SelectionBottomBar(canForward = selMsgs.none { it.kind == MsgKind.CALL },
+                    onDelete = { deleteMany = true }, onForward = { forwardList = selMsgs })
+            } else if (group?.left == true) {
                 Surface(color = Color(t.background)) {
                     Text(s["group_left"], color = Color(t.secondary), modifier = Modifier.fillMaxWidth().padding(16.dp))
-                }
-            } else if (recording) {
-                Surface(color = Color(t.background)) {
-                    Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.size(10.dp).clip(CircleShape).background(Color(0xFFE53935)))
-                        Spacer(Modifier.width(8.dp))
-                        Text(formatDuration(recElapsed), color = Color(t.text), fontFamily = FontFamily.Monospace)
-                        Spacer(Modifier.width(12.dp))
-                        Text(s["recording"], color = Color(t.secondary), modifier = Modifier.weight(1f))
-                        IconButton(onClick = { recorder.cancel(); recording = false }) { Icon(Ic.Close, null, tint = Color(t.secondary)) }
-                        IconButton(onClick = {
-                            val elapsed = recElapsed
-                            val f = recorder.stop()
-                            recording = false
-                            if (f != null) { if (elapsed > 700) sendFile(f, MsgKind.VOICE, "m4a") else f.delete() }
-                        }) { Icon(Ic.Send, null, tint = Color(t.accent)) }
-                    }
                 }
             } else {
                 Surface(color = Color(t.background), shape = RoundedCornerShape(26.dp), shadowElevation = 3.dp,
                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) {
-                    Row(Modifier.fillMaxWidth().padding(horizontal = 2.dp, vertical = 0.dp), verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(onClick = {
-                            panel = !panel
-                            if (panel) keyboard?.hide() else keyboard?.show()
-                        }) {
-                            Icon(if (panel) Ic.Keyboard else Ic.EmojiEmotions, null, tint = Color(t.secondary))
-                        }
-                        TextField(
-                            value = text,
-                            onValueChange = { text = it },
-                            placeholder = { Text(s["message_hint"]) },
-                            maxLines = 5,
-                            modifier = Modifier.weight(1f),
-                            colors = TextFieldDefaults.colors(
-                                focusedContainerColor = Color.Transparent, unfocusedContainerColor = Color.Transparent,
-                                focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent,
-                                focusedTextColor = Color(t.text), unfocusedTextColor = Color(t.text),
-                                cursorColor = Color(t.accent)
-                            )
-                        )
-                        if (text.text.isBlank() && editing == null) {
-                            Box {
-                                IconButton(onClick = { attachMenu = true }) { Icon(Ic.AttachFile, s["attach"], tint = Color(t.secondary)) }
-                                DropdownMenu(expanded = attachMenu, onDismissRequest = { attachMenu = false }) {
-                                    DropdownMenuItem(text = { Text(s["photo"]) }, leadingIcon = { Icon(Ic.Photo, null) }, onClick = {
-                                        attachMenu = false
-                                        photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                                    })
-                                    DropdownMenuItem(text = { Text(s["file"]) }, leadingIcon = { Icon(Ic.InsertDriveFile, null) }, onClick = {
-                                        attachMenu = false
-                                        filePicker.launch("*/*")
-                                    })
+                    Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(horizontal = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.weight(1f)) {
+                            if (recording) {
+                                // Полоска записи: красная точка, время, подсказка или «Отмена»
+                                val blink by rememberInfiniteTransition(label = "rec").animateFloat(
+                                    1f, 0.2f, infiniteRepeatable(tween(600), RepeatMode.Reverse), label = "dot")
+                                Row(Modifier.fillMaxWidth().padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Box(Modifier.size(10.dp).graphicsLayer { alpha = blink }.clip(CircleShape).background(Color(0xFFE53935)))
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(formatDuration(recElapsed), color = Color(t.text), fontFamily = FontFamily.Monospace)
+                                    Spacer(Modifier.width(12.dp))
+                                    if (recLocked) {
+                                        Spacer(Modifier.weight(1f))
+                                        TextButton(onClick = { cancelRecording() }) { Text(s["cancel"], color = Color(0xFFE53935)) }
+                                    } else {
+                                        val k = (1f + recDragX / recCancelPx).coerceIn(0f, 1f)
+                                        Text("‹ " + s["slide_cancel"], color = Color(t.secondary), fontSize = 14.sp, maxLines = 1,
+                                            modifier = Modifier.weight(1f).graphicsLayer { translationX = recDragX * 0.5f; alpha = k })
+                                    }
+                                }
+                            } else Row(verticalAlignment = Alignment.CenterVertically) {
+                                IconButton(onClick = {
+                                    panel = !panel
+                                    if (panel) keyboard?.hide() else keyboard?.show()
+                                }) {
+                                    Icon(if (panel) Ic.Keyboard else Ic.EmojiEmotions, null, tint = Color(t.secondary))
+                                }
+                                TextField(
+                                    value = text,
+                                    onValueChange = { text = it },
+                                    placeholder = { Text(s["message_hint"]) },
+                                    maxLines = 5,
+                                    // Новое сообщение и каждое предложение — с заглавной буквы
+                                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+                                    modifier = Modifier.weight(1f),
+                                    colors = TextFieldDefaults.colors(
+                                        focusedContainerColor = Color.Transparent, unfocusedContainerColor = Color.Transparent,
+                                        focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent,
+                                        focusedTextColor = Color(t.text), unfocusedTextColor = Color(t.text),
+                                        cursorColor = Color(t.accent)
+                                    )
+                                )
+                                if (text.text.isBlank() && editing == null) {
+                                    Box {
+                                        IconButton(onClick = { attachMenu = true }) { Icon(Ic.AttachFile, s["attach"], tint = Color(t.secondary)) }
+                                        DropdownMenu(expanded = attachMenu, onDismissRequest = { attachMenu = false }) {
+                                            DropdownMenuItem(text = { Text(s["photo"]) }, leadingIcon = { Icon(Ic.Photo, null) }, onClick = {
+                                                attachMenu = false
+                                                photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                                            })
+                                            DropdownMenuItem(text = { Text(s["file"]) }, leadingIcon = { Icon(Ic.InsertDriveFile, null) }, onClick = {
+                                                attachMenu = false
+                                                filePicker.launch("*/*")
+                                            })
+                                        }
+                                    }
+                                    IconButton(onClick = { recordVideo() }) { Icon(Ic.Videocam, null, tint = Color(t.secondary)) }
                                 }
                             }
-                            IconButton(onClick = { recordVideo() }) { Icon(Ic.Videocam, null, tint = Color(t.secondary)) }
-                            IconButton(onClick = { startRecording() }) { Icon(Ic.Mic, null, tint = Color(t.secondary)) }
-                        } else {
-                            IconButton(onClick = { sendText() }) { Icon(Ic.Send, null, tint = Color(t.accent)) }
+                        }
+                        // Правая кнопка. Микрофон остаётся тем же элементом всю запись — иначе жест оборвётся
+                        when {
+                            recLocked -> Box(
+                                Modifier.padding(4.dp).size(44.dp).clip(CircleShape).background(Color(t.accent)).clickable { stopAndSendRecording() },
+                                contentAlignment = Alignment.Center
+                            ) { Icon(Ic.Send, s["send"], tint = Color.White) }
+                            recording || (text.text.isBlank() && editing == null) -> Box(
+                                Modifier.size(48.dp).onGloballyPositioned { micCenter = it.boundsInRoot().center }.then(micGesture),
+                                contentAlignment = Alignment.Center
+                            ) { Icon(Ic.Mic, s["voice_hold"], tint = if (recording) Color.Transparent else Color(t.secondary)) }
+                            else -> IconButton(onClick = { sendText() }) { Icon(Ic.Send, null, tint = Color(t.accent)) }
                         }
                     }
                 }
             }
 
-            if (panel) EmojiStickerPanel(
+            if (panel && !selecting) EmojiStickerPanel(
+                onTab = { panelTab = it },
                 onEmoji = { insert(it) },
                 onSticker = { file ->
                     val src = store.media(file)
@@ -485,6 +719,125 @@ fun ChatScreen(nav: Nav, peerId: String) {
                 onCreateEmoji = { nav.go(Screen.Creator(sticker = false, packId = null)) },
                 onManageStickers = { nav.go(Screen.StickerManager) }
             )
+        }
+
+        // Стеклянное меню сообщения поверх размытого чата
+        menuFor?.let { m ->
+            val f = m.file
+            val canReply = group?.left != true && m.kind != MsgKind.CALL
+            val statusText = when {
+                !m.outgoing -> s["st_received"]
+                m.status >= MsgStatus.READ -> s["st_read"]
+                m.status >= MsgStatus.DELIVERED -> s["st_delivered"]
+                m.status >= MsgStatus.SENT -> s["st_sent"]
+                else -> s["st_pending"]
+            }
+            // --- Подробнее: сведения о сообщении
+            val details = buildList {
+                add(MenuAction(Ic.Timer, (if (m.outgoing) s["sent_at"] else s["received_at"]) + " " + formatTime(m.ts),
+                    java.text.SimpleDateFormat("d MMMM yyyy", java.util.Locale.getDefault()).format(java.util.Date(m.ts)), tint = MenuColors.Info))
+                if (isGroup && m.outgoing) {
+                    val total = ((group?.members?.size ?: 1) - 1).coerceAtLeast(0)
+                    add(MenuAction(Ic.Check, s["delivered_of"] + ": " + (total - m.pendingTo.size).coerceAtLeast(0) + " / " + total,
+                        s["delivered_hint"], tint = MenuColors.Share))
+                } else add(MenuAction(Ic.Check, statusText, if (m.outgoing) s["status_hint"] else nameOf(m), tint = MenuColors.Share))
+                if (m.edited) add(MenuAction(Ic.Edit, s["edited"], s["edited_hint"], tint = MenuColors.Edit))
+                if (m.expiresAt > 0) add(MenuAction(Ic.Timer, s["disappears_at"] + " " + formatTime(m.expiresAt), s["disappears_hint"], tint = MenuColors.Delete))
+                if (f != null) add(MenuAction(Ic.InsertDriveFile, m.fileName ?: s["file"], Images.humanSize(store.media(f).length()), tint = MenuColors.Open))
+            }
+            // --- Файл: открыть / поделиться
+            val fileMenu = if (f != null && m.kind in setOf(MsgKind.PHOTO, MsgKind.FILE, MsgKind.VIDEO, MsgKind.VOICE)) listOf(
+                MenuAction(Ic.ExitToApp, s["file_open"], s["file_open_hint"], tint = MenuColors.Open) { openMedia(ctx, store.media(f), m.fileName, share = false) },
+                MenuAction(Ic.Send, s["share"], s["share_hint"], tint = MenuColors.Share) { openMedia(ctx, store.media(f), m.fileName, share = true) }
+            ) else null
+            // --- Удаление
+            val deleteMenu = buildList {
+                add(MenuAction(Ic.Delete, s["delete_for_me"], s["delete_me_hint"], danger = true) { store.deleteMessage(m.id) })
+                if (m.kind != MsgKind.CALL && (!isGroup || m.outgoing))
+                    add(MenuAction(Ic.Delete, s["delete_for_all"], if (isGroup) s["delete_all_hint_group"] else s["delete_all_hint"], danger = true) {
+                        node.deleteForAll(peerId, m.id)
+                    })
+            }
+            val groups = listOf(
+                buildList {
+                    if (m.kind == MsgKind.CALL) add(MenuAction(Ic.Call, s["call_back"], s["call_back_hint"], tint = MenuColors.Call) { call(m.text.startsWith("1")) })
+                    if (canReply) add(MenuAction(Ic.Reply, s["reply"], s["reply_hint_menu"], tint = MenuColors.Reply) { replyTo = m; editing = null; keyboard?.show() })
+                    if (m.kind == MsgKind.TEXT) add(MenuAction(Ic.ContentCopy, s["copy"], s["copy_hint"], tint = MenuColors.Copy) {
+                        copyToClipboard(ctx, m.text); toast(ctx, s["copied"])
+                    })
+                    if (m.kind == MsgKind.TEXT && m.outgoing && group?.left != true) add(MenuAction(Ic.Edit, s["edit_msg"], s["edit_hint"], tint = MenuColors.Edit) {
+                        editing = m; replyTo = null
+                        text = TextFieldValue(m.text, TextRange(m.text.length))
+                        keyboard?.show()
+                    })
+                },
+                buildList {
+                    if (m.kind != MsgKind.CALL) add(MenuAction(Ic.Forward, s["forward"], s["forward_hint_menu"], tint = MenuColors.Share) { forwardList = listOf(m) })
+                    add(MenuAction(Ic.Check, s["select"], s["select_hint"], tint = MenuColors.Reply) { selected.add(m.id) })
+                    if (m.kind != MsgKind.CALL && group?.left != true) {
+                        val isPin = store.isPinned(peerId, m.id)
+                        val forAllHint = if (isGroup) s["pin_all_hint_group"] else s["pin_all_hint"]
+                        add(MenuAction(if (isPin) Ic.PinOff else Ic.Pin, if (isPin) s["unpin"] else s["pin"],
+                            if (isPin) s["unpin_hint"] else s["pin_hint"], tint = MenuColors.Edit, children = listOf(
+                                MenuAction(if (isPin) Ic.PinOff else Ic.Pin, s["pin_for_all"], forAllHint, tint = MenuColors.Edit) {
+                                    node.pin(peerId, m.id, on = !isPin, forAll = true); pinIndex = Int.MAX_VALUE
+                                    toast(ctx, if (isPin) s["unpinned"] else s["pinned"])
+                                },
+                                MenuAction(if (isPin) Ic.PinOff else Ic.Pin, s["pin_for_me"], s["pin_me_hint"], tint = MenuColors.Info) {
+                                    node.pin(peerId, m.id, on = !isPin, forAll = false); pinIndex = Int.MAX_VALUE
+                                    toast(ctx, if (isPin) s["unpinned"] else s["pinned"])
+                                }
+                            )))
+                    }
+                },
+                buildList {
+                    if (fileMenu != null) add(MenuAction(Ic.InsertDriveFile, s["file_menu"], m.fileName ?: s["file_menu_hint"], tint = MenuColors.Open, children = fileMenu))
+                    if (m.kind == MsgKind.STICKER && f != null) add(MenuAction(Ic.Collections, s["save_sticker"], s["save_sticker_hint"], tint = MenuColors.Sticker) {
+                        store.saveReceivedSticker(f, s["saved_stickers"]); toast(ctx, s["sticker_saved"])
+                    })
+                    add(MenuAction(Ic.Info, s["msg_details"], statusText + " · " + formatTime(m.ts), tint = MenuColors.Info, children = details))
+                },
+                listOf(
+                    if (deleteMenu.size > 1) MenuAction(Ic.Delete, s["delete"], s["delete_hint"], danger = true, children = deleteMenu)
+                    else deleteMenu.first()
+                )
+            )
+            GlassMessageMenu(
+                row = menuRow, bubble = menuBubble, origin = boxOrigin, alignEnd = m.outgoing,
+                reactions = QUICK_REACTIONS, myReaction = m.reactions[store.myId],
+                onReact = if (m.kind == MsgKind.CALL) null else { e -> node.react(peerId, m.id, if (m.reactions[store.myId] == e) null else e) },
+                groups = groups, onDismiss = { menuFor = null }
+            ) {
+                MessageBubble(m, nameOf, showSender = isGroup, onMenu = { _, _ -> menuFor = null }, onOpenPhoto = {})
+            }
+        }
+
+        // Пока держат кнопку: большой круг с микрофоном под пальцем и «замок» над ним — как в Telegram
+        if (recHolding && micCenter != Offset.Zero) {
+            val c0 = micCenter - boxOrigin
+            val lockK = (-recDragY / recLockPx).coerceIn(0f, 1f)
+            val pulse by rememberInfiniteTransition(label = "mic").animateFloat(
+                1f, 1.12f, infiniteRepeatable(tween(500), RepeatMode.Reverse), label = "pulse")
+            val circle = 84.dp
+            val circlePx = with(density) { circle.toPx() }
+            Box(Modifier.offset {
+                IntOffset((c0.x - circlePx / 2 + recDragX * 0.6f).roundToInt(), (c0.y - circlePx / 2 + recDragY * 0.6f).roundToInt())
+            }.size(circle).graphicsLayer { scaleX = pulse; scaleY = pulse }
+                .shadow(10.dp, CircleShape).clip(CircleShape).background(Color(t.accent)),
+                contentAlignment = Alignment.Center) {
+                Icon(Ic.Mic, null, tint = Color.White, modifier = Modifier.size(34.dp))
+            }
+            val lockW = 44.dp; val lockH = 86.dp
+            val lwPx = with(density) { lockW.toPx() }; val lhPx = with(density) { lockH.toPx() }
+            val lockTop = c0.y - circlePx / 2 - lhPx - with(density) { 24.dp.toPx() } + recDragY * 0.3f
+            Column(Modifier.offset { IntOffset((c0.x - lwPx / 2).roundToInt(), lockTop.roundToInt()) }
+                .size(lockW, lockH).shadow(6.dp, RoundedCornerShape(22.dp)).clip(RoundedCornerShape(22.dp))
+                .background(Color(t.background)),
+                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.SpaceEvenly) {
+                Icon(Ic.Lock, null, tint = if (lockK > 0.95f) Color(t.accent) else Color(t.secondary), modifier = Modifier.size(22.dp))
+                Text("⌃", color = Color(t.accent).copy(alpha = 0.4f + 0.6f * lockK), fontSize = 18.sp,
+                    modifier = Modifier.graphicsLayer { translationY = -lockK * 10f })
+            }
         }
     }
 
@@ -518,6 +871,31 @@ fun ChatScreen(nav: Nav, peerId: String) {
         )
     }
 
+    if (showChatSound) ChatSoundDialog(peerId, onDismiss = { showChatSound = false })
+    if (showMute) MuteDialog(peerId, onDismiss = { showMute = false })
+    if (showPinList && pinned.isNotEmpty()) PinnedListDialog(pinned, nameOf, preview = { node.preview(it, s) },
+        onDismiss = { showPinList = false },
+        onJump = { pm -> showPinList = false; pinIndex = pinned.indexOf(pm); jumpTo(pm.id) },
+        onUnpin = { pm -> node.pin(peerId, pm.id, on = false, forAll = true) },
+        onUnpinAll = { showPinList = false; unpinAllAsk = true })
+    if (unpinAllAsk) UnpinAllDialog(pinned.size, isGroup, onDismiss = { unpinAllAsk = false }) { forAll ->
+        node.unpinAll(peerId, forAll); toast(ctx, s["unpinned"])
+    }
+    forwardList?.let { list ->
+        ForwardDialog(list.size, onDismiss = { forwardList = null }) { targets ->
+            node.forward(list, targets, authorOf)
+            forwardList = null; selected.clear()
+            toast(ctx, s["forwarded"])
+            val only = targets.singleOrNull()
+            if (only != null && only != peerId) nav.go(Screen.Chat(only))
+        }
+    }
+    if (deleteMany) DeleteManyDialog(selMsgs.size, canForAll = selMsgs.all { it.kind != MsgKind.CALL && (!isGroup || it.outgoing) },
+        isGroup = isGroup, onDismiss = { deleteMany = false }) { forAll ->
+        selMsgs.forEach { mm -> if (forAll) node.deleteForAll(peerId, mm.id) else store.deleteMessage(mm.id) }
+        selected.clear()
+    }
+
     if (showTimer) {
         AlertDialog(
             onDismissRequest = { showTimer = false },
@@ -538,63 +916,6 @@ fun ChatScreen(nav: Nav, peerId: String) {
         )
     }
 
-    menuFor?.let { m ->
-        if (m.kind == MsgKind.CALL) {
-            AlertDialog(
-                onDismissRequest = { menuFor = null }, confirmButton = {},
-                dismissButton = { TextButton(onClick = { menuFor = null }) { Text(s["cancel"]) } },
-                text = {
-                    Column {
-                        TextButton(onClick = { menuFor = null; call(m.text.startsWith("1")) }) { Text(s["call_back"]) }
-                        TextButton(onClick = { store.deleteMessage(m.id); menuFor = null }) { Text(s["delete_for_me"], color = Color(0xFFE53935)) }
-                    }
-                }
-            )
-            return@let
-        }
-        val mine = m.reactions[store.myId]
-        AlertDialog(
-            onDismissRequest = { menuFor = null },
-            confirmButton = {},
-            dismissButton = { TextButton(onClick = { menuFor = null }) { Text(s["cancel"]) } },
-            text = {
-                Column {
-                    if (isGroup && m.outgoing) {
-                        val total = ((group?.members?.size ?: 1) - 1).coerceAtLeast(0)
-                        val got = (total - m.pendingTo.size).coerceAtLeast(0)
-                        Text(s["delivered_of"] + ": " + got + " / " + total, color = Color(t.secondary), fontSize = 13.sp,
-                            modifier = Modifier.padding(bottom = 6.dp))
-                    }
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                        QUICK_REACTIONS.forEach { e ->
-                            Box(
-                                Modifier.size(40.dp).clip(CircleShape)
-                                    .background(if (mine == e) Color(t.accent).copy(alpha = 0.3f) else Color.Transparent)
-                                    .clickable { node.react(peerId, m.id, if (mine == e) null else e); menuFor = null },
-                                contentAlignment = Alignment.Center
-                            ) { Text(e, fontSize = 24.sp) }
-                        }
-                    }
-                    TextButton(onClick = { replyTo = m; editing = null; menuFor = null }) { Text(s["reply"]) }
-                    if (m.kind == MsgKind.TEXT) TextButton(onClick = { copyToClipboard(ctx, m.text); toast(ctx, s["copied"]); menuFor = null }) { Text(s["copy"]) }
-                    if (m.kind == MsgKind.TEXT && m.outgoing) TextButton(onClick = {
-                        editing = m; replyTo = null
-                        text = TextFieldValue(m.text, TextRange(m.text.length))
-                        menuFor = null
-                    }) { Text(s["edit_msg"]) }
-                    val f = m.file
-                    if (f != null && m.kind in setOf(MsgKind.PHOTO, MsgKind.FILE, MsgKind.VIDEO, MsgKind.VOICE)) {
-                        TextButton(onClick = { openMedia(ctx, store.media(f), m.fileName, share = true); menuFor = null }) { Text(s["share"]) }
-                    }
-                    if (m.kind == MsgKind.STICKER && f != null) TextButton(onClick = {
-                        store.saveReceivedSticker(f, s["saved_stickers"]); toast(ctx, s["sticker_saved"]); menuFor = null
-                    }) { Text(s["save_sticker"]) }
-                    TextButton(onClick = { store.deleteMessage(m.id); menuFor = null }) { Text(s["delete_for_me"], color = Color(0xFFE53935)) }
-                    if (!isGroup || m.outgoing) TextButton(onClick = { node.deleteForAll(peerId, m.id); menuFor = null }) { Text(s["delete_for_all"], color = Color(0xFFE53935)) }
-                }
-            }
-        )
-    }
 }
 
 @Composable
@@ -633,7 +954,7 @@ private fun Reactions(m: ChatMessage) {
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun MessageBubble(m: ChatMessage, nameOf: (ChatMessage) -> String, showSender: Boolean,
-                  onLongClick: () -> Unit, onOpenPhoto: (File) -> Unit) {
+                  onMenu: (row: Rect, bubble: Rect) -> Unit, onOpenPhoto: (File) -> Unit, onLongPress: (() -> Unit)? = null) {
     val t = LocalAppTheme.current
     val ctx = LocalContext.current
     val store = IllusionApp.instance.store
@@ -641,32 +962,52 @@ fun MessageBubble(m: ChatMessage, nameOf: (ChatMessage) -> String, showSender: B
     val shape = if (m.outgoing) RoundedCornerShape(16.dp, 16.dp, 4.dp, 16.dp) else RoundedCornerShape(16.dp, 16.dp, 16.dp, 4.dp)
     val bubbleColor = Color(if (m.outgoing) t.bubbleOut else t.bubbleIn)
     val file = m.file?.let { store.media(it) }
+    var showFile by remember(m.id) { mutableStateOf(false) }
+    if (showFile && file != null) FileViewer(file, m.fileName) { showFile = false }
+    // Где на экране строка и сам «пузырь» — по ним стеклянное меню встаёт ровно на место сообщения
+    var rowRect by remember { mutableStateOf(Rect.Zero) }
+    var bubbleRect by remember { mutableStateOf(Rect.Zero) }
+    val openMenu: () -> Unit = { onMenu(rowRect, if (bubbleRect == Rect.Zero) rowRect else bubbleRect) }
+    // Одно нажатие — меню. Фото, файл и видео-кружок по нажатию открываются, меню у них — долгим нажатием
     val click: () -> Unit = when {
         m.kind == MsgKind.PHOTO && file != null -> ({ onOpenPhoto(file) })
-        m.kind == MsgKind.FILE && file != null -> ({ openMedia(ctx, file, m.fileName, share = false) })
-        else -> ({})
+        m.kind == MsgKind.FILE && file != null -> ({ showFile = true })
+        else -> openMenu
     }
-    val mod = Modifier.widthIn(max = 300.dp).combinedClickable(onClick = click, onLongClick = onLongClick)
+    val mod = Modifier.widthIn(max = 300.dp)
+        .onGloballyPositioned { bubbleRect = it.boundsInRoot() }
+        .combinedClickable(onClick = click, onLongClick = onLongPress ?: openMenu)
     val s = LocalStrings.current
 
     if (m.kind == MsgKind.CALL) {
-        Box(Modifier.fillMaxWidth().padding(vertical = 4.dp), contentAlignment = Alignment.Center) {
+        Box(Modifier.fillMaxWidth().padding(vertical = 4.dp).onGloballyPositioned { rowRect = it.boundsInRoot() }, contentAlignment = Alignment.Center) {
             Text(IllusionApp.instance.node.callLabel(m, s) + "  " + formatTime(m.ts), color = Color.White, fontSize = 13.sp,
-                modifier = Modifier.clip(RoundedCornerShape(12.dp)).background(Color.Black.copy(alpha = 0.35f))
-                    .combinedClickable(onClick = {}, onLongClick = onLongClick).padding(horizontal = 12.dp, vertical = 4.dp))
+                modifier = Modifier.onGloballyPositioned { bubbleRect = it.boundsInRoot() }
+                    .clip(RoundedCornerShape(12.dp)).background(Color.Black.copy(alpha = 0.35f))
+                    .combinedClickable(onClick = openMenu, onLongClick = openMenu).padding(horizontal = 12.dp, vertical = 4.dp))
         }
         return
     }
     val senderLabel: @Composable () -> Unit = {
-        if (showSender && !m.outgoing) Text(nameOf(m), color = avatarColor(m.sender ?: ""), fontWeight = FontWeight.SemiBold,
-            fontSize = 13.sp, maxLines = 1)
+        Column {
+            if (showSender && !m.outgoing) Text(nameOf(m), color = avatarColor(m.sender ?: ""), fontWeight = FontWeight.SemiBold,
+                fontSize = 13.sp, maxLines = 1)
+            m.fwdFrom?.let { from ->
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 2.dp)) {
+                    Icon(Ic.Forward, null, tint = Color(t.accent), modifier = Modifier.size(14.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text(s["forwarded_from"] + " " + from, color = Color(t.accent), fontSize = 12.sp, fontWeight = FontWeight.Medium,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+        }
     }
 
     val bigEmoji = if (m.kind == MsgKind.TEXT) remember(m.text, store.emojis.size, NotoEmoji.volumetric, NotoEmoji.own) {
         NotoEmoji.bigEmojiTokens(m.text, store.emojis.map { it.code }.toSet())
     } else null
 
-    Column(Modifier.fillMaxWidth().padding(vertical = 2.dp), horizontalAlignment = align) {
+    Column(Modifier.fillMaxWidth().onGloballyPositioned { rowRect = it.boundsInRoot() }.padding(vertical = 2.dp), horizontalAlignment = align) {
         if (bigEmoji != null) Column(mod, horizontalAlignment = align) {
             senderLabel()
             m.replyTo?.let { ReplyQuote(it, nameOf) }
@@ -702,15 +1043,7 @@ fun MessageBubble(m: ChatMessage, nameOf: (ChatMessage) -> String, showSender: B
                                 contentScale = ContentScale.Fit)
                             else Text("📷", fontSize = 48.sp)
                         }
-                        MsgKind.FILE -> Row(Modifier.align(Alignment.Start).widthIn(min = 180.dp), verticalAlignment = Alignment.CenterVertically) {
-                            FileIconBox(Color(t.accent)) { Icon(Ic.InsertDriveFile, null, tint = Color.White) }
-                            Spacer(Modifier.width(10.dp))
-                            Column {
-                                Text(m.fileName ?: "file", color = Color(t.text), fontWeight = FontWeight.SemiBold,
-                                    maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                Text(Images.humanSize(file?.length() ?: 0), color = Color(t.secondary), fontSize = 12.sp)
-                            }
-                        }
+                        MsgKind.FILE -> Box(Modifier.align(Alignment.Start)) { FileBubbleContent(file, m.fileName) }
                         else -> file?.let { VoiceBubble(it) }
                     }
                     Box(Modifier.align(Alignment.Start)) { Reactions(m) }
@@ -729,6 +1062,7 @@ private fun MetaRow(m: ChatMessage, pill: Boolean) {
         .background(Color.Black.copy(alpha = 0.35f)).padding(horizontal = 6.dp, vertical = 1.dp) else Modifier
     val color = if (pill) Color.White else Color(t.secondary)
     Row(mod, verticalAlignment = Alignment.CenterVertically) {
+        if (IllusionApp.instance.store.isPinned(m.peerId, m.id)) Icon(Ic.Pin, null, tint = color, modifier = Modifier.padding(end = 2.dp).size(11.dp))
         if (m.expiresAt > 0) Text("⏱ ", fontSize = 10.sp, color = color)
         if (m.edited) Text(s["edited"] + " ", fontSize = 11.sp, color = color)
         Text(formatTime(m.ts), fontSize = 11.sp, color = color)
@@ -892,6 +1226,7 @@ private fun centerCrop(v: TextureView, vw: Int, vh: Int) {
 /** Панель: стандартные эмодзи / мои смайлики / стикеры. */
 @Composable
 fun EmojiStickerPanel(
+    onTab: (Int) -> Unit = {},
     onEmoji: (String) -> Unit,
     onSticker: (String) -> Unit,
     onCreateEmoji: () -> Unit,
@@ -901,6 +1236,7 @@ fun EmojiStickerPanel(
     val s = LocalStrings.current
     val t = LocalAppTheme.current
     var tab by remember { mutableIntStateOf(0) }
+    LaunchedEffect(tab) { onTab(tab) }
     var packIdx by remember { mutableIntStateOf(0) }
 
     Column(Modifier.fillMaxWidth().height(300.dp).background(Color(t.background))) {

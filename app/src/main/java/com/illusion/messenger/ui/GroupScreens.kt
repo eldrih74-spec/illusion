@@ -96,6 +96,7 @@ fun NewGroupScreen(nav: Nav) {
 
 @Composable
 fun GroupInfoScreen(nav: Nav, gid: String) {
+    var showMute by remember { mutableStateOf(false) }
     val app = IllusionApp.instance
     val store = app.store
     val node = app.node
@@ -122,6 +123,7 @@ fun GroupInfoScreen(nav: Nav, gid: String) {
                 }
                 if (g.left) Text(s["group_left"], color = Color(0xFFE53935), modifier = Modifier.padding(horizontal = 16.dp))
                 SectionHeader(s["members"])
+                MuteItem(g.id) { showMute = true }
                 if (!g.left) SettingsItem(Ic.PersonAdd, s["add_members"]) { adding = true }
             }
             items(g.members, key = { it }) { id ->
@@ -129,7 +131,7 @@ fun GroupInfoScreen(nav: Nav, gid: String) {
                 val p = store.peer(id)
                 val pname = if (me) store.myName + " (" + s["you"] + ")" else p?.name ?: "?"
                 Row(
-                    Modifier.fillMaxWidth().clickable(enabled = !me) { nav.go(Screen.Chat(id)) }
+                    Modifier.fillMaxWidth().clickable(enabled = !me) { nav.go(Screen.UserProfile(id)) }
                         .padding(horizontal = 16.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -184,4 +186,5 @@ fun GroupInfoScreen(nav: Nav, gid: String) {
             dismissButton = { TextButton(onClick = { confirmLeave = false }) { Text(s["cancel"]) } }
         )
     }
+    if (showMute) MuteDialog(g.id, onDismiss = { showMute = false })
 }

@@ -40,7 +40,10 @@ class Store(context: Context) {
     val unread = mutableStateMapOf<String, Int>()
     val typing = mutableStateMapOf<String, Long>()          // chatId -> когда пришло «печатает»
     val typingWho = mutableStateMapOf<String, String>()     // chatId -> кто печатает (для групп)
+    val typingAct = mutableStateMapOf<String, String>()     // chatId -> что делает: typing | voice | video | sticker | emoji
     val groups = mutableStateListOf<Group>()
+    /** Закреплённые сообщения: чат → id сообщений (последнее закреплённое — в конце). */
+    val pins = mutableStateMapOf<String, List<String>>()
     /** Удалённые сообщения и группы — чтобы пересыльщики не «воскрешали» их. */
     private val tombstones = java.util.Collections.synchronizedSet(LinkedHashSet<String>())
     val keyWarnings = mutableStateMapOf<String, String>()   // peerId -> новый (непринятый) ключ
@@ -95,6 +98,7 @@ class Store(context: Context) {
         if (i >= 0) { groups[i] = f(groups[i]); save() }
     }
     fun removeGroup(id: String) = ui {
+        pins.remove(id)
         bury(id)
         messages.filter { it.peerId == id }.forEach { bury(it.id) }
         messages.filter { it.peerId == id }.forEach { m -> m.file?.let { media(it).delete() } }
@@ -124,6 +128,7 @@ class Store(context: Context) {
     }
 
     fun removePeer(id: String) = ui {
+        pins.remove(id)
         messages.filter { it.peerId == id }.forEach { m -> m.file?.let { media(it).delete() } }
         peers.removeAll { it.id == id }
         messages.removeAll { it.peerId == id }
@@ -198,7 +203,24 @@ class Store(context: Context) {
         modify(id) { it.copy(text = text, edited = true, origText = it.origText ?: it.text) }
     }
 
+    // ---------- Закрепление ----------
+    /** Закреплённые сообщения чата, которые ещё существуют (старые → новые). */
+    fun pinnedOf(chatId: String): List<ChatMessage> {
+        val ids = pins[chatId] ?: return emptyList()
+        val all = messages.toList()
+        return ids.mapNotNull { id -> all.firstOrNull { it.id == id && it.peerId == chatId } }
+    }
+    fun isPinned(chatId: String, msgId: String) = pins[chatId]?.contains(msgId) == true
+    fun setPinned(chatId: String, msgId: String, on: Boolean) = ui {
+        val cur = pins[chatId].orEmpty() - msgId
+        val next = if (on) (cur + msgId).takeLast(100) else cur
+        if (next.isEmpty()) pins.remove(chatId) else pins[chatId] = next
+        save()
+    }
+    fun clearPins(chatId: String) = ui { pins.remove(chatId); save() }
+
     fun deleteMessage(id: String) = ui {
+        pins.keys.toList().forEach { c -> pins[c]?.let { l -> if (id in l) { val n = l - id; if (n.isEmpty()) pins.remove(c) else pins[c] = n } } }
         bury(id)
         messages.firstOrNull { it.id == id }?.file?.let { media(it).delete() }
         messages.removeAll { it.id == id }
@@ -287,9 +309,10 @@ class Store(context: Context) {
                     .put("fname", m.fileName ?: "").put("reply", m.replyTo ?: "")
                     .put("reacts", JSONObject(m.reactions)).put("edited", m.edited).put("exp", m.expiresAt)
                     .put("sender", m.sender ?: "").put("pto", JSONArray(m.pendingTo))
-                    .put("sig", m.sig ?: "").put("ttl", m.ttlSec).put("otext", m.origText ?: ""))
+                    .put("sig", m.sig ?: "").put("ttl", m.ttlSec).put("otext", m.origText ?: "").put("fwd", m.fwdFrom ?: ""))
             }
         })
+        o.put("pins", JSONObject().apply { pins.forEach { (chat, ids) -> if (ids.isNotEmpty()) put(chat, JSONArray(ids)) } })
         o.put("groups", JSONArray().apply {
             groups.forEach { g ->
                 put(JSONObject().put("id", g.id).put("name", g.name).put("owner", g.owner)
@@ -342,9 +365,11 @@ class Store(context: Context) {
                     it.optString("fname").ifEmpty { null }, it.optString("reply").ifEmpty { null },
                     reacts, it.optBoolean("edited"), it.optLong("exp"),
                     it.optString("sender").ifEmpty { null }, it.optJSONArray("pto").strings(),
-                    it.optString("sig").ifEmpty { null }, it.optInt("ttl"), it.optString("otext").ifEmpty { null }
+                    it.optString("sig").ifEmpty { null }, it.optInt("ttl"), it.optString("otext").ifEmpty { null },
+                    it.optString("fwd").ifEmpty { null }
                 ))
             }
+            o.optJSONObject("pins")?.let { po -> po.keys().forEach { chat -> pins[chat] = po.optJSONArray(chat).strings() } }
             o.optJSONArray("groups").objects().forEach { g ->
                 groups.add(Group(g.getString("id"), g.optString("name"), g.optString("owner"),
                     g.optJSONArray("members").strings(), g.optInt("dis"), g.optBoolean("left")))

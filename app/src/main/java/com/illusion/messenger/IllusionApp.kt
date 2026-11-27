@@ -27,6 +27,7 @@ class IllusionApp : Application() {
     override fun onCreate() {
         super.onCreate()
         instance = this
+        com.illusion.messenger.ui.CrashLog.install(this)
         Avatars.init(this)
         com.illusion.messenger.ui.icons.Ic.init(this)
         com.illusion.messenger.ui.NotoEmoji.init(this)

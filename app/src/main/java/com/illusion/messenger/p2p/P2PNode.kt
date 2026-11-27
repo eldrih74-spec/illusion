@@ -93,6 +93,7 @@ class P2PNode(private val context: Context, private val store: Store, private va
         const val PROTOCOL_VERSION = 4
         const val RELAY_WINDOW_MS = 7L * 24 * 3600 * 1000      // пересыльщик помогает 7 дней
         const val MIN_PROTOCOL = 2
+        val ACTIVITIES = setOf("typing", "voice", "video", "sticker", "emoji")
         const val MAX_TTL_SEC = 7 * 24 * 3600
         val BT_UUID: UUID = UUID.fromString("5f3c8d2a-7b1e-4c9a-a3f0-2d6e8b41c7a9")
         private const val TAG = "P2PNode"
@@ -411,7 +412,7 @@ class P2PNode(private val context: Context, private val store: Store, private va
 
     // ------------------------- Сообщения -------------------------
     fun send(chatId: String, kind: MsgKind, text: String = "", file: String? = null,
-             fileName: String? = null, replyTo: String? = null) {
+             fileName: String? = null, replyTo: String? = null, fwdFrom: String? = null) {
         val g = store.group(chatId)
         if (g != null && g.left) return
         val ttl = g?.disappearSec ?: store.peer(chatId)?.disappearSec ?: 0
@@ -419,7 +420,7 @@ class P2PNode(private val context: Context, private val store: Store, private va
         val targets = g?.members?.filter { it != store.myId } ?: emptyList()
         val m = ChatMessage(UUID.randomUUID().toString(), chatId, true, kind, text, file, now, MsgStatus.PENDING,
             fileName, replyTo, emptyMap(), false, if (ttl > 0) now + ttl * 1000L else 0L, null, targets,
-            null, if (g != null) ttl else 0)
+            null, if (g != null) ttl else 0, fwdFrom = fwdFrom)
         store.addMessage(m)
         if (g == null) { io.execute { deliver(m) }; return }
         // Подписываем в фоне (хэш медиа может быть долгим), потом рассылаем
@@ -495,6 +496,7 @@ class P2PNode(private val context: Context, private val store: Store, private va
         val o = JSONObject().put("t", "msg").put("id", m.id).put("kind", m.kind.name).put("text", text).put("ts", m.ts)
         m.fileName?.let { o.put("fname", it) }
         m.replyTo?.let { o.put("reply", it) }
+        m.fwdFrom?.let { o.put("fwd", it.take(64)) }     // старые версии просто не покажут пометку
         val ttl = if (signed) m.ttlSec.toLong() else if (m.expiresAt > 0) ((m.expiresAt - m.ts) / 1000).coerceAtLeast(1) else 0L
         if (ttl > 0) o.put("ttl", ttl)
         m.file?.let { name ->
@@ -548,12 +550,66 @@ class P2PNode(private val context: Context, private val store: Store, private va
         controlChat(chatId, JSONObject().put("t", "edit").put("id", msgId).put("text", text))
     }
 
+    /**
+     * Переслать сообщения в другие чаты: медиа копируется (у копии свой файл), ответ не переносится,
+     * у копии — пометка «Переслано от …» (имя автора оригинала; при повторной пересылке — первоисточник).
+     */
+    fun forward(messages: List<ChatMessage>, targets: List<String>, authorOf: (ChatMessage) -> String) {
+        val list = messages.filter { it.kind != MsgKind.CALL }.sortedBy { it.ts }
+        targets.forEach { chat ->
+            list.forEach { m ->
+                val file = m.file?.let { name ->
+                    val f = store.media(name)
+                    if (f.exists()) runCatching { store.saveMedia(f.readBytes(), name.substringAfterLast('.', "bin")) }.getOrNull() else null
+                }
+                if (m.file != null && file == null) return@forEach          // файл исходного сообщения уже удалён
+                send(chat, m.kind, m.text, file, m.fileName, null, m.fwdFrom ?: authorOf(m))
+            }
+        }
+    }
+
+    /**
+     * Закрепить / открепить. forAll — и у собеседника (во всей группе); иначе только у себя.
+     * Старые версии событие «pin» просто проигнорируют.
+     */
+    fun pin(chatId: String, msgId: String, on: Boolean, forAll: Boolean) {
+        store.setPinned(chatId, msgId, on)
+        if (forAll) controlChat(chatId, JSONObject().put("t", "pin").put("id", msgId).put("on", on))
+    }
+
+    fun unpinAll(chatId: String, forAll: Boolean) {
+        val ids = store.pins[chatId].orEmpty()
+        store.clearPins(chatId)
+        if (forAll) ids.forEach { id -> controlChat(chatId, JSONObject().put("t", "pin").put("id", id).put("on", false)) }
+    }
+
     fun deleteForAll(chatId: String, msgId: String) {
         store.deleteMessage(msgId)
         controlChat(chatId, JSONObject().put("t", "del").put("id", msgId))
     }
 
-    fun typing(chatId: String) = controlChat(chatId, JSONObject().put("t", "typing"), queue = false)
+    fun typing(chatId: String) = activity(chatId, "typing")
+
+    /**
+     * «Собеседник что-то делает»: typing — печатает, voice — записывает голосовое, video — записывает видеосообщение,
+     * sticker — выбирает стикер, emoji — выбирает смайлик. Держится 5 с, поэтому повторяем раз в 3 с.
+     * Старые версии поле act не знают и покажут «печатает…».
+     */
+    fun activity(chatId: String, act: String) =
+        controlChat(chatId, JSONObject().put("t", "typing").put("act", act), queue = false)
+
+    private val activityJobs = ConcurrentHashMap<String, java.util.concurrent.ScheduledFuture<*>>()
+
+    /** Повторять действие в фоне, пока не вызовут stopActivity (или maxMs) — для съёмки видео в чужом приложении камеры. */
+    fun startActivity(chatId: String, act: String, maxMs: Long) {
+        stopActivity(chatId)
+        val until = System.currentTimeMillis() + maxMs
+        activityJobs[chatId] = timer.scheduleWithFixedDelay({
+            if (System.currentTimeMillis() > until) stopActivity(chatId) else runCatching { activity(chatId, act) }
+        }, 0, 3, TimeUnit.SECONDS)
+    }
+
+    fun stopActivity(chatId: String) { activityJobs.remove(chatId)?.cancel(false) }
 
     fun markRead(chatId: String, ids: List<String>) {
         if (ids.isEmpty()) return
@@ -811,6 +867,7 @@ class P2PNode(private val context: Context, private val store: Store, private va
                     val text = m.optString("text", "").take(20_000)
                     val fname = m.optString("fname", "").replace('/', '_').replace('\\', '_').take(120).ifEmpty { null }
                     val reply = m.optString("reply", "").ifEmpty { null }
+                    val fwd = m.optString("fwd", "").take(64).ifEmpty { null }
                     val ttl = m.optInt("ttl", 0).coerceIn(0, MAX_TTL_SEC)
                     val now = System.currentTimeMillis()
                     val ts = m.optLong("ts", now)
@@ -840,7 +897,7 @@ class P2PNode(private val context: Context, private val store: Store, private va
                     val cid = chatId!!
                     val msg = ChatMessage(id, cid, false, kind, text, file, ts, MsgStatus.DELIVERED, fname, reply,
                         emptyMap(), false, if (ttl > 0) now + ttl * 1000L else 0L,
-                        if (gid.isNotEmpty()) author else null, relayTo, sig, ttl)
+                        if (gid.isNotEmpty()) author else null, relayTo, sig, ttl, fwdFrom = fwd)
                     store.addMessage(msg)
                     store.ui {
                         relayTo.forEach { target -> io.execute { deliverGroupTo(id, target) } }
@@ -891,11 +948,19 @@ class P2PNode(private val context: Context, private val store: Store, private va
                     val msg = store.message(id)
                     if (msg != null && msg.peerId == chat && (chat == pid || msg.sender == pid)) store.deleteMessage(id)
                 }
+                "pin" -> {
+                    val chat = chatOf(pid, m) ?: return
+                    val id = m.optString("id")
+                    // Закрепить можно только сообщение из этого же чата
+                    val msg = store.message(id)
+                    if (id.isNotEmpty() && (msg == null || msg.peerId == chat)) store.setPinned(chat, id, m.optBoolean("on", true))
+                }
                 "typing" -> {
                     val chat = chatOf(pid, m) ?: return
                     store.ui {
                         store.typing[chat] = System.currentTimeMillis()
                         store.typingWho[chat] = store.peer(pid)?.name ?: "?"
+                    store.typingAct[chat] = m.optString("act", "typing").takeIf { it in ACTIVITIES } ?: "typing"
                     }
                 }
                 "timer" -> store.updatePeer(pid) { it.copy(disappearSec = m.optInt("sec").coerceIn(0, MAX_TTL_SEC)) }

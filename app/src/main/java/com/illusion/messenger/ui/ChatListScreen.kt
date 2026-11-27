@@ -1,5 +1,7 @@
 package com.illusion.messenger.ui
 
+import androidx.compose.foundation.layout.size
+import com.illusion.messenger.notify.Notifier
 import com.illusion.messenger.ui.icons.Ic
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -126,18 +128,21 @@ fun ChatListScreen(nav: Nav) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text((if (p.isGroup) "👥 " else "") + p.name + if (p.verified) " ✔" else "", fontWeight = FontWeight.SemiBold, fontSize = 16.sp,
                                     color = Color(t.text), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                                val muted = Notifier.isMuted(p.id) && now > 0
+                                if (muted) Icon(Ic.NotificationsOff, null, tint = Color(t.secondary), modifier = Modifier.padding(end = 4.dp).size(15.dp))
                                 if (p.disappearSec > 0) Text("⏱ ", fontSize = 12.sp)
                                 if (last != null) Text(formatTime(last.ts), color = Color(t.secondary), fontSize = 13.sp)
                             }
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(
-                                    if (isTyping && p.isGroup) (store.typingWho[p.id] ?: "") + " " + s["typing"]
-                                    else if (isTyping) s["typing"] else if (store.keyWarnings.containsKey(p.id)) "⚠️" else previewOf(last, s),
-                                    color = Color(if (isTyping) t.accent else t.secondary), fontSize = 15.sp,
+                                if (isTyping) ActivityLine(p.id, p.isGroup, s, Color(t.accent), 15.sp, Modifier.weight(1f))
+                                else Text(
+                                    if (store.keyWarnings.containsKey(p.id)) "⚠️" else previewOf(last, s),
+                                    color = Color(t.secondary), fontSize = 15.sp,
                                     maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f)
                                 )
                                 if (unread > 0) Box(
-                                    Modifier.clip(CircleShape).background(Color(t.accent)).padding(horizontal = 7.dp, vertical = 2.dp)
+                                    // Чат без звука — серый счётчик, как в Telegram
+                                    Modifier.clip(CircleShape).background(Color(if (Notifier.isMuted(p.id)) t.secondary else t.accent)).padding(horizontal = 7.dp, vertical = 2.dp)
                                 ) { Text("$unread", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold) }
                             }
                         }

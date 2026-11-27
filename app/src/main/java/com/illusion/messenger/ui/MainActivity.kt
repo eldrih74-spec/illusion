@@ -58,6 +58,8 @@ sealed interface Screen {
     data class Creator(val sticker: Boolean, val packId: String?) : Screen
     data object NewGroup : Screen
     data class GroupInfo(val id: String) : Screen
+    data class ChatLook(val peerId: String) : Screen
+    data class UserProfile(val peerId: String) : Screen
 }
 
 /** Простейшая навигация со стеком (живёт в Application → переживает поворот экрана). */
@@ -80,20 +82,27 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         val splash = installSplashScreen()          // строго ДО super.onCreate()
         super.onCreate(savedInstanceState)
-        // Android 12+: плавный уход заставки — знак «уходит под воду», экран гаснет
+        // Android 12+: плавный уход заставки — знак «уходит под воду», экран гаснет.
+        // При запуске из уведомления система часто показывает заставку БЕЗ значка — тогда iconView бросает
+        // исключение (из-за этого приложение и вылетало). Значок берём осторожно, без него — просто гасим экран.
         if (Build.VERSION.SDK_INT >= 31) {
             splash.setOnExitAnimationListener { provider ->
-                val icon = provider.iconView
-                val root = provider.view
-                AnimatorSet().apply {
-                    playTogether(
-                        ObjectAnimator.ofFloat(icon, View.TRANSLATION_Y, 0f, icon.height * 0.12f),
-                        ObjectAnimator.ofFloat(icon, View.ALPHA, 1f, 0f),
-                        ObjectAnimator.ofFloat(root, View.ALPHA, 1f, 0f)
-                    )
-                    duration = 280L
-                    doOnEnd { provider.remove() }
-                    start()
+                try {
+                    val root = provider.view
+                    val icon: View? = runCatching { provider.iconView }.getOrNull()
+                    val anims = mutableListOf(ObjectAnimator.ofFloat(root, View.ALPHA, 1f, 0f))
+                    if (icon != null && icon.height > 0) {
+                        anims += ObjectAnimator.ofFloat(icon, View.TRANSLATION_Y, 0f, icon.height * 0.12f)
+                        anims += ObjectAnimator.ofFloat(icon, View.ALPHA, 1f, 0f)
+                    }
+                    AnimatorSet().apply {
+                        playTogether(anims.toList())
+                        duration = 280L
+                        doOnEnd { runCatching { provider.remove() } }
+                        start()
+                    }
+                } catch (e: Exception) {
+                    runCatching { provider.remove() }
                 }
             }
         }
@@ -112,8 +121,13 @@ class MainActivity : ComponentActivity() {
             val lock = app.lock
             val calls = app.calls
 
+            val barTheme = when (val tp = nav.top) {
+                is Screen.Chat -> app.themes.themeFor(tp.peerId)
+                is Screen.UserProfile -> app.themes.themeFor(tp.peerId)
+                else -> theme
+            }
             SideEffect {
-                window.statusBarColor = theme.primary
+                window.statusBarColor = barTheme.primary
                 window.navigationBarColor = theme.background
                 WindowCompat.getInsetsController(window, window.decorView).apply {
                     isAppearanceLightStatusBars = false
@@ -130,6 +144,7 @@ class MainActivity : ComponentActivity() {
 
             IllusionMaterialTheme(theme) {
                 CompositionLocalProvider(LocalStrings provides strings) {
+                    CrashReportDialog()
                     if (calls.state != CallState.IDLE) {
                         CallScreen()
                     } else if (lock.locked) {
@@ -160,6 +175,8 @@ class MainActivity : ComponentActivity() {
                                 is Screen.Creator -> key(sc) { CreatorScreen(nav, sc.sticker, sc.packId) }
                                 Screen.NewGroup -> NewGroupScreen(nav)
                                 is Screen.GroupInfo -> key(sc.id) { GroupInfoScreen(nav, sc.id) }
+                                is Screen.ChatLook -> key(sc.peerId) { ChatLookScreen(nav, sc.peerId) }
+                                is Screen.UserProfile -> key(sc.peerId) { UserProfileScreen(nav, sc.peerId) }
                             }
                           }
                         }
@@ -170,7 +187,7 @@ class MainActivity : ComponentActivity() {
                             enter = fadeIn() + slideInVertically { it / 2 },
                             exit = fadeOut() + slideOutVertically { it / 2 }
                         ) {
-                            val unread = app.store.unread.values.sum()
+                            val unread = app.store.unread.filterKeys { !com.illusion.messenger.notify.Notifier.isMuted(it) }.values.sum()
                             GlassBottomBar(glass, Tab.of(nav.top) ?: Tab.CHATS, unread) { tab ->
                                 if (nav.top != tab.screen) nav.tab(tab.screen)
                             }
@@ -189,10 +206,21 @@ class MainActivity : ComponentActivity() {
 
     /** Нажали на уведомление → открываем нужный чат. */
     private fun handleIntent(i: Intent?) {
-        val pid = i?.getStringExtra(Notifier.EXTRA_PEER) ?: return
-        i.removeExtra(Notifier.EXTRA_PEER)
-        val nav = app.nav
-        if ((nav.top as? Screen.Chat)?.peerId != pid) nav.go(Screen.Chat(pid))
+        val pid = runCatching { i?.getStringExtra(Notifier.EXTRA_PEER) }.getOrNull() ?: return
+        i?.removeExtra(Notifier.EXTRA_PEER)
+        // Переходим после того, как экран готов, — не посреди запуска или возврата из фона
+        window.decorView.post {
+            runCatching {
+                val store = app.store
+                if (!store.isGroup(pid) && store.peer(pid) == null) return@runCatching    // чат уже удалён
+                val nav = app.nav
+                if ((nav.top as? Screen.Chat)?.peerId == pid) return@runCatching
+                // Этот чат уже открыт глубже — возвращаемся к нему, а не открываем второй раз
+                val idx = nav.stack.indexOfLast { it == Screen.Chat(pid) }
+                if (idx >= 0) { while (nav.stack.size > idx + 1) nav.stack.removeAt(nav.stack.lastIndex) }
+                else { if (!nav.onTabRoot || nav.top != Screen.Chats) nav.tab(Screen.Chats); nav.go(Screen.Chat(pid)) }
+            }
+        }
     }
 
     override fun onStart() {

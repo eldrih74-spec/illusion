@@ -63,6 +63,10 @@
             android:foregroundServiceType="dataSync|microphone|camera" />
 
         <receiver
+            android:name=".notify.NotifyActionReceiver"
+            android:exported="false" />
+
+        <receiver
             android:name=".service.BootReceiver"
             android:exported="true">
             <intent-filter>
