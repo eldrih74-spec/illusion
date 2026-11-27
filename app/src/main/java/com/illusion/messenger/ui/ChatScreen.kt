@@ -286,6 +286,16 @@ private fun ChatScreenBody(nav: Nav, peerId: String) {
         callPermissions.launch(need.toTypedArray())
     }
 
+    /** Забрать id ответа и сбросить панель ответа. */
+    fun takeReply(): String? { val r = replyTo?.id; replyTo = null; return r }
+
+    fun sendFile(f: File, kind: MsgKind, ext: String) {
+        if (f.length() > P2PNode.MAX_MEDIA) { toast(ctx, s["file_too_large"]); f.delete(); return }
+        val name = store.saveMedia(f.readBytes(), ext)
+        f.delete()
+        node.send(peerId, kind, "", name, replyTo = takeReply())
+    }
+
     // ---------- Голосовое: удерживайте кнопку, свайп вверх — закрепить, влево — отменить ----------
     val haptic = LocalHapticFeedback.current
     val density = LocalDensity.current
@@ -351,15 +361,6 @@ private fun ChatScreenBody(nav: Nav, peerId: String) {
         }
     }
 
-    /** Забрать id ответа и сбросить панель ответа. */
-    fun takeReply(): String? { val r = replyTo?.id; replyTo = null; return r }
-
-    fun sendFile(f: File, kind: MsgKind, ext: String) {
-        if (f.length() > P2PNode.MAX_MEDIA) { toast(ctx, s["file_too_large"]); f.delete(); return }
-        val name = store.saveMedia(f.readBytes(), ext)
-        f.delete()
-        node.send(peerId, kind, "", name, replyTo = takeReply())
-    }
 
     val videoLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
         val f = pendingVideoPath?.let { File(it) }
