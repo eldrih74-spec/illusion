@@ -1,5 +1,6 @@
 package com.illusion.messenger.ui
 
+import com.illusion.messenger.ui.icons.Ic
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -16,13 +17,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.Edit
-import androidx.compose.material.icons.outlined.Group
-import androidx.compose.material.icons.outlined.Person
-import androidx.compose.material.icons.outlined.Menu
-import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -47,6 +41,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.coerceAtLeast
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.illusion.messenger.IllusionApp
@@ -102,7 +97,7 @@ fun ChatListScreen(nav: Nav) {
                 title = s["app_name"],
                 actions = {
                     IconButton(onClick = { searching = !searching; if (!searching) query = "" }) {
-                        Icon(if (searching) Icons.Outlined.Close else Icons.Outlined.Search, null, tint = Color.White)
+                        Icon(if (searching) Ic.Close else Ic.Search, null, tint = Color.White)
                     }
                 }
             )
@@ -169,13 +164,13 @@ fun ChatListScreen(nav: Nav) {
                 item { Spacer(Modifier.height(LocalBottomInset.current)) }
             }
         }
-        Box(Modifier.align(Alignment.BottomEnd).padding(end = 18.dp, bottom = 18.dp + LocalBottomInset.current - 24.dp)) {
+        Box(Modifier.align(Alignment.BottomEnd).padding(end = 18.dp, bottom = (18.dp + LocalBottomInset.current - 24.dp).coerceAtLeast(18.dp))) {
             // Стеклянная кнопка. Размытие фона здесь не включаем: кнопка сама внутри размываемого экрана
-            GlassFab(null, Icons.Outlined.Edit) { fabMenu = true }
+            GlassFab(null, Ic.Edit) { fabMenu = true }
             DropdownMenu(expanded = fabMenu, onDismissRequest = { fabMenu = false }) {
-                DropdownMenuItem(text = { Text(s["new_chat"]) }, leadingIcon = { Icon(Icons.Outlined.Person, null) },
+                DropdownMenuItem(text = { Text(s["new_chat"]) }, leadingIcon = { Icon(Ic.Person, null) },
                     onClick = { fabMenu = false; nav.go(Screen.NewChat) })
-                DropdownMenuItem(text = { Text(s["new_group"]) }, leadingIcon = { Icon(Icons.Outlined.Group, null) },
+                DropdownMenuItem(text = { Text(s["new_group"]) }, leadingIcon = { Icon(Ic.Group, null) },
                     onClick = { fabMenu = false; nav.go(Screen.NewGroup) })
             }
         }

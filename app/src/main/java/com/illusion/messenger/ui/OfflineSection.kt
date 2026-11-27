@@ -1,5 +1,6 @@
 package com.illusion.messenger.ui
 
+import com.illusion.messenger.ui.icons.Ic
 import android.Manifest
 import android.annotation.SuppressLint
 import android.bluetooth.BluetoothAdapter
@@ -18,9 +19,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Bluetooth
-import androidx.compose.material.icons.outlined.WifiTethering
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedButton
@@ -81,7 +79,7 @@ fun OfflineSection(nav: Nav) {
 
     // ================= Wi‑Fi Direct =================
     Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-        Icon(Icons.Outlined.WifiTethering, null, tint = Color(t.accent))
+        Icon(Ic.WifiTethering, null, tint = Color(t.accent))
         Spacer(Modifier.width(10.dp))
         Text("Wi‑Fi Direct", fontWeight = FontWeight.SemiBold, color = Color(t.text), modifier = Modifier.weight(1f))
         if (wd.searching) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
@@ -114,7 +112,7 @@ fun OfflineSection(nav: Nav) {
 
     // ================= Bluetooth =================
     Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-        Icon(Icons.Outlined.Bluetooth, null, tint = Color(t.accent))
+        Icon(Ic.Bluetooth, null, tint = Color(t.accent))
         Spacer(Modifier.width(10.dp))
         Text("Bluetooth", fontWeight = FontWeight.SemiBold, color = Color(t.text), modifier = Modifier.weight(1f))
     }

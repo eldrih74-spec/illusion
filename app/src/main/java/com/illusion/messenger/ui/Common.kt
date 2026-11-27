@@ -1,5 +1,6 @@
 package com.illusion.messenger.ui
 
+import com.illusion.messenger.ui.icons.Ic
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -21,8 +22,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -77,7 +76,7 @@ fun TgTopBar(
             verticalAlignment = Alignment.CenterVertically
         ) {
             if (onBack != null) IconButton(onClick = onBack) {
-                Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = null, tint = Color.White)
+                Icon(Ic.ArrowBack, contentDescription = null, tint = Color.White)
             } else Spacer(Modifier.width(12.dp))
             if (leading != null) { leading(); Spacer(Modifier.width(10.dp)) }
             Column(Modifier.weight(1f)) {

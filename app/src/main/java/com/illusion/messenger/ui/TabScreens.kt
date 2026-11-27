@@ -1,5 +1,6 @@
 package com.illusion.messenger.ui
 
+import com.illusion.messenger.ui.icons.Ic
 import android.graphics.Bitmap
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -7,8 +8,6 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.outlined.Delete
-import androidx.compose.material.icons.outlined.PhotoCamera
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -21,7 +20,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import android.net.Uri
 import androidx.compose.foundation.Image
-import androidx.compose.material.icons.outlined.Videocam
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Slider
 import androidx.compose.material3.TextButton
@@ -49,13 +47,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Check
-import androidx.compose.material.icons.outlined.ContentCopy
-import androidx.compose.material.icons.outlined.Group
-import androidx.compose.material.icons.outlined.PersonAdd
-import androidx.compose.material.icons.outlined.Public
-import androidx.compose.material.icons.outlined.Wifi
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -95,8 +86,8 @@ fun ContactsScreen(nav: Nav) {
         TgTopBar(s["tab_contacts"])
         LazyColumn(Modifier.fillMaxSize()) {
             item {
-                SettingsItem(Icons.Outlined.PersonAdd, s["new_chat"]) { nav.go(Screen.NewChat) }
-                SettingsItem(Icons.Outlined.Group, s["new_group"]) { nav.go(Screen.NewGroup) }
+                SettingsItem(Ic.PersonAdd, s["new_chat"]) { nav.go(Screen.NewChat) }
+                SettingsItem(Ic.Group, s["new_group"]) { nav.go(Screen.NewGroup) }
                 Spacer(Modifier.height(6.dp))
             }
             if (contacts.isEmpty()) item {
@@ -188,21 +179,21 @@ fun ProfileScreen(nav: Nav) {
                         contentAlignment = Alignment.Center
                     ) {
                         if (avatarBusy) CircularProgressIndicator(Modifier.size(14.dp), color = Color.White, strokeWidth = 2.dp)
-                        else Icon(Icons.Outlined.PhotoCamera, null, tint = Color.White, modifier = Modifier.size(16.dp))
+                        else Icon(Ic.PhotoCamera, null, tint = Color.White, modifier = Modifier.size(16.dp))
                     }
                     DropdownMenu(expanded = avatarMenu, onDismissRequest = { avatarMenu = false }) {
-                        DropdownMenuItem(text = { Text(s["avatar_change"]) }, leadingIcon = { Icon(Icons.Outlined.PhotoCamera, null) },
+                        DropdownMenuItem(text = { Text(s["avatar_change"]) }, leadingIcon = { Icon(Ic.PhotoCamera, null) },
                             onClick = {
                                 avatarMenu = false
                                 pickAvatar.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                             })
-                        DropdownMenuItem(text = { Text(s["avatar_video"]) }, leadingIcon = { Icon(Icons.Outlined.Videocam, null) },
+                        DropdownMenuItem(text = { Text(s["avatar_video"]) }, leadingIcon = { Icon(Ic.Videocam, null) },
                             onClick = {
                                 avatarMenu = false
                                 pickVideo.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
                             })
                         if (hasAvatar) DropdownMenuItem(text = { Text(s["avatar_remove"], color = Color(0xFFE53935)) },
-                            leadingIcon = { Icon(Icons.Outlined.Delete, null, tint = Color(0xFFE53935)) },
+                            leadingIcon = { Icon(Ic.Delete, null, tint = Color(0xFFE53935)) },
                             onClick = {
                                 avatarMenu = false
                                 Avatars.remove(store.myId); node.broadcastAvatar()
@@ -222,7 +213,7 @@ fun ProfileScreen(nav: Nav) {
         Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
             OutlinedTextField(name, { name = it.take(40) }, label = { Text(s["my_name"]) }, singleLine = true, modifier = Modifier.weight(1f))
             IconButton(onClick = { store.setName(name.trim()); node.broadcastName(); toast(ctx, s["save"] + " ✓") }) {
-                Icon(Icons.Outlined.Check, null, tint = Color(t.accent))
+                Icon(Ic.Check, null, tint = Color(t.accent))
             }
         }
 
@@ -234,15 +225,15 @@ fun ProfileScreen(nav: Nav) {
         ) {
             Text(store.myId, fontFamily = FontFamily.Monospace, fontSize = 13.sp, color = Color(t.text), modifier = Modifier.weight(1f))
             IconButton(onClick = { copyToClipboard(ctx, store.myId); toast(ctx, s["copied"]) }) {
-                Icon(Icons.Outlined.ContentCopy, null, tint = Color(t.accent))
+                Icon(Ic.ContentCopy, null, tint = Color(t.accent))
             }
         }
         Text(s["my_id_hint"], color = Color(t.secondary), fontSize = 13.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
 
         SectionHeader(s["network"])
-        SettingsItem(Icons.Outlined.Wifi, s["my_address"],
+        SettingsItem(Ic.Wifi, s["my_address"],
             node.myAddresses().joinToString(", ") { "$it:${P2PNode.PORT}" }.ifEmpty { s["no_network"] }) {}
-        SettingsItem(Icons.Outlined.Public, s["relay_server"],
+        SettingsItem(Ic.Public, s["relay_server"],
             node.relayUrl.ifEmpty { s["relay_off"] }) { nav.go(Screen.Settings) }
 
         Spacer(Modifier.height(LocalBottomInset.current + 16.dp))

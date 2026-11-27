@@ -26,14 +26,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.AccountCircle
-import androidx.compose.material.icons.outlined.ChatBubbleOutline
-import androidx.compose.material.icons.outlined.People
-import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material.icons.rounded.AccountCircle
-import androidx.compose.material.icons.rounded.ChatBubble
-import androidx.compose.material.icons.rounded.People
-import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -68,6 +60,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.illusion.messenger.i18n.LocalStrings
+import com.illusion.messenger.ui.icons.Ic
 import com.illusion.messenger.theme.LocalAppTheme
 
 /*
@@ -156,12 +149,12 @@ fun GlassSurface(
 
 // ============================== Нижняя панель ==============================
 
-/** У вкладки две иконки: контурная (не выбрана) и залитая (выбрана) — как в Telegram. */
-enum class Tab(val screen: Screen, val iconOff: ImageVector, val iconOn: ImageVector, val key: String) {
-    CHATS(Screen.Chats, Icons.Outlined.ChatBubbleOutline, Icons.Rounded.ChatBubble, "tab_chats"),
-    CONTACTS(Screen.Contacts, Icons.Outlined.People, Icons.Rounded.People, "tab_contacts"),
-    SETTINGS(Screen.Settings, Icons.Outlined.Settings, Icons.Rounded.Settings, "tab_settings"),
-    PROFILE(Screen.Profile, Icons.Outlined.AccountCircle, Icons.Rounded.AccountCircle, "tab_profile");
+/** Вкладка: свой значок «Иллюзии»; у выбранной он акцентный (с заливкой). */
+enum class Tab(val screen: Screen, val icon: String, val key: String) {
+    CHATS(Screen.Chats, "ChatBubble", "tab_chats"),
+    CONTACTS(Screen.Contacts, "People", "tab_contacts"),
+    SETTINGS(Screen.Settings, "Settings", "tab_settings"),
+    PROFILE(Screen.Profile, "AccountCircle", "tab_profile");
 
     companion object {
         fun of(s: Screen): Tab? = entries.firstOrNull { it.screen == s }
@@ -193,7 +186,7 @@ fun GlassBottomBar(state: GlassState, current: Tab, unread: Int, modifier: Modif
                     Column(horizontalAlignment = Alignment.CenterHorizontally,
                         modifier = Modifier.graphicsLayer { scaleX = scale; scaleY = scale }) {
                         Box {
-                            Icon(if (sel) tab.iconOn else tab.iconOff, null, tint = fg, modifier = Modifier.size(22.dp))
+                            Icon(Ic.get(tab.icon, emphasized = sel), null, tint = fg, modifier = Modifier.size(22.dp))
                             if (tab == Tab.CHATS && unread > 0) Box(
                                 Modifier.align(Alignment.TopEnd).offset(x = 9.dp, y = (-4).dp).clip(CircleShape)
                                     .background(Color(0xFFE53935)).padding(horizontal = 4.dp)

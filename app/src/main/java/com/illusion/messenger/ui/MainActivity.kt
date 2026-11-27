@@ -13,6 +13,11 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.Alignment
@@ -159,9 +164,14 @@ class MainActivity : ComponentActivity() {
                           }
                         }
                         }
-                        if (showBar) {
+                        AnimatedVisibility(
+                            visible = showBar,
+                            modifier = Modifier.align(Alignment.BottomCenter),
+                            enter = fadeIn() + slideInVertically { it / 2 },
+                            exit = fadeOut() + slideOutVertically { it / 2 }
+                        ) {
                             val unread = app.store.unread.values.sum()
-                            GlassBottomBar(glass, Tab.of(nav.top) ?: Tab.CHATS, unread, Modifier.align(Alignment.BottomCenter)) { tab ->
+                            GlassBottomBar(glass, Tab.of(nav.top) ?: Tab.CHATS, unread) { tab ->
                                 if (nav.top != tab.screen) nav.tab(tab.screen)
                             }
                         }

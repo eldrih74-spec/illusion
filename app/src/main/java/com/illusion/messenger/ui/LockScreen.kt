@@ -1,5 +1,6 @@
 package com.illusion.messenger.ui
 
+import com.illusion.messenger.ui.icons.Ic
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -11,9 +12,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.Backspace
-import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -70,7 +68,7 @@ fun LockScreen() {
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
-        Icon(Icons.Outlined.Lock, null, tint = Color.White, modifier = Modifier.size(48.dp))
+        Icon(Ic.Lock, null, tint = Color.White, modifier = Modifier.size(48.dp))
         Spacer(Modifier.height(12.dp))
         Text(s["app_name"], color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
         Text(s["enter_pin"], color = Color.White.copy(alpha = 0.75f))
@@ -93,7 +91,7 @@ fun LockScreen() {
                             .clickable(enabled = k.isNotEmpty()) { if (k == "<") pin = pin.dropLast(1) else press(k) },
                         contentAlignment = Alignment.Center
                     ) {
-                        if (k == "<") Icon(Icons.AutoMirrored.Outlined.Backspace, null, tint = Color.White)
+                        if (k == "<") Icon(Ic.Backspace, null, tint = Color.White)
                         else Text(k, color = Color.White, fontSize = 28.sp)
                     }
                 }

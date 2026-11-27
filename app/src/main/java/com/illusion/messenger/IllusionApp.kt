@@ -28,6 +28,8 @@ class IllusionApp : Application() {
         super.onCreate()
         instance = this
         Avatars.init(this)
+        com.illusion.messenger.ui.icons.Ic.init(this)
+        com.illusion.messenger.ui.NotoEmoji.init(this)
         store = Store(this)
         themes = ThemeManager(this)
         langs = LangManager(this)

@@ -1,19 +1,11 @@
 package com.illusion.messenger.ui
 
+import com.illusion.messenger.ui.icons.Ic
 import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.outlined.Backup
-import androidx.compose.material.icons.outlined.BatteryAlert
-import androidx.compose.material.icons.outlined.Notifications
-import androidx.compose.material.icons.outlined.Password
-import androidx.compose.material.icons.outlined.Public
-import androidx.compose.material.icons.outlined.Groups
-import androidx.compose.material.icons.outlined.Restore
-import androidx.compose.material.icons.outlined.VisibilityOff
-import androidx.compose.material.icons.outlined.Wallpaper
 import androidx.compose.material3.Slider
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -43,19 +35,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Check
-import androidx.compose.material.icons.outlined.Collections
-import androidx.compose.material.icons.outlined.ContentCopy
-import androidx.compose.material.icons.outlined.ContentPaste
-import androidx.compose.material.icons.outlined.Delete
-import androidx.compose.material.icons.outlined.Edit
-import androidx.compose.material.icons.outlined.EmojiEmotions
-import androidx.compose.material.icons.outlined.Language
-import androidx.compose.material.icons.outlined.Movie
-import androidx.compose.material.icons.outlined.Palette
-import androidx.compose.material.icons.outlined.SystemUpdate
-import androidx.compose.material.icons.outlined.Wifi
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
@@ -140,24 +119,24 @@ fun SettingsScreen(nav: Nav) {
             Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                 OutlinedTextField(name, { name = it.take(40) }, label = { Text(s["my_name"]) }, singleLine = true, modifier = Modifier.weight(1f))
                 IconButton(onClick = { store.setName(name.trim()); app.node.broadcastName(); toast(ctx, s["save"] + " ✓") }) {
-                    Icon(Icons.Outlined.Check, null, tint = Color(t.accent))
+                    Icon(Ic.Check, null, tint = Color(t.accent))
                 }
             }
             SectionHeader(s["network"])
-            SettingsItem(Icons.Outlined.Wifi, s["my_address"],
+            SettingsItem(Ic.Wifi, s["my_address"],
                 app.node.myAddresses().joinToString(", ") { "$it:${P2PNode.PORT}" }.ifEmpty { s["no_network"] }) {}
 
             var stun by remember { mutableStateOf(app.calls.useStun) }
-            SwitchItem(Icons.Outlined.Public, s["stun"], s["stun_hint"], stun) { v -> stun = v; app.calls.useStun = v }
+            SwitchItem(Ic.Public, s["stun"], s["stun_hint"], stun) { v -> stun = v; app.calls.useStun = v }
             var relay by remember { mutableStateOf(app.node.relayEnabled) }
-            SwitchItem(Icons.Outlined.Groups, s["relay"], s["relay_hint"], relay) { v -> relay = v; app.node.relayEnabled = v }
+            SwitchItem(Ic.Groups, s["relay"], s["relay_hint"], relay) { v -> relay = v; app.node.relayEnabled = v }
 
             var relayUrl by remember { mutableStateOf(app.node.relayUrl) }
             Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                 OutlinedTextField(relayUrl, { relayUrl = it.take(200) }, label = { Text(s["relay_server"]) },
                     placeholder = { Text("illusion-relay.onrender.com") }, singleLine = true, modifier = Modifier.weight(1f))
                 IconButton(onClick = { app.node.relayUrl = relayUrl.trim(); toast(ctx, s["save"] + " ✓") }) {
-                    Icon(Icons.Outlined.Check, null, tint = Color(t.accent))
+                    Icon(Ic.Check, null, tint = Color(t.accent))
                 }
             }
             val rs = app.node.relay.status
@@ -174,18 +153,22 @@ fun SettingsScreen(nav: Nav) {
 
             SectionHeader(s["notifications_bg"])
             NotificationSoundItem()
-            SwitchItem(Icons.Outlined.Notifications, s["bg_mode"], s["bg_mode_hint"], bg) { v ->
+            SwitchItem(Ic.Notifications, s["bg_mode"], s["bg_mode_hint"], bg) { v ->
                 bg = v; IllusionService.setEnabled(ctx, v)
             }
-            SettingsItem(Icons.Outlined.BatteryAlert, s["battery"], s["battery_hint"]) {
+            SettingsItem(Ic.BatteryAlert, s["battery"], s["battery_hint"]) {
                 runCatching { ctx.startActivity(Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) }
             }
 
             SectionHeader(s["appearance"])
-            SettingsItem(Icons.Outlined.Palette, s["themes"], app.themes.current.name) { nav.go(Screen.Themes) }
-            SettingsItem(Icons.Outlined.Language, s["languages"], app.langs.current.name) { nav.go(Screen.Languages) }
-            SwitchItem(Icons.Outlined.Movie, s["anim_avatars"], s["anim_avatars_hint"], Avatars.animate) { Avatars.animate = it }
-            SettingsItem(Icons.Outlined.Wallpaper, s["wallpaper"], if (app.themes.wallpaper != null) "✓" else null) {
+            SettingsItem(Ic.Palette, s["themes"], app.themes.current.name) { nav.go(Screen.Themes) }
+            SettingsItem(Ic.Language, s["languages"], app.langs.current.name) { nav.go(Screen.Languages) }
+            IconStyleItem()
+            SwitchItem(Ic.EmojiEmotions, s["noto_emoji"], s["noto_emoji_hint"], NotoEmoji.volumetric) { NotoEmoji.volumetric = it }
+            if (NotoEmoji.volumetric) SwitchItem(Ic.Palette, s["own_emoji"], s["own_emoji_hint"], NotoEmoji.own) { NotoEmoji.own = it }
+            if (NotoEmoji.volumetric) SwitchItem(Ic.Movie, s["noto_anim"], s["noto_anim_hint"], NotoEmoji.animated) { NotoEmoji.animated = it }
+            SwitchItem(Ic.Movie, s["anim_avatars"], s["anim_avatars_hint"], Avatars.animate) { Avatars.animate = it }
+            SettingsItem(Ic.Wallpaper, s["wallpaper"], if (app.themes.wallpaper != null) "✓" else null) {
                 wpLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
             }
             if (app.themes.wallpaper != null) {
@@ -201,20 +184,20 @@ fun SettingsScreen(nav: Nav) {
             }
 
             SectionHeader(s["emoji_stickers"])
-            SettingsItem(Icons.Outlined.EmojiEmotions, s["my_emoji"], "${store.emojis.size}") { nav.go(Screen.EmojiManager) }
-            SettingsItem(Icons.Outlined.Collections, s["stickers"], "${store.packs.size}") { nav.go(Screen.StickerManager) }
+            SettingsItem(Ic.EmojiEmotions, s["my_emoji"], "${store.emojis.size}") { nav.go(Screen.EmojiManager) }
+            SettingsItem(Ic.Collections, s["stickers"], "${store.packs.size}") { nav.go(Screen.StickerManager) }
 
             SectionHeader(s["privacy"])
-            SettingsItem(Icons.Outlined.Password, s["pin_code"], if (app.lock.enabled) s["pin_on"] else s["pin_off"]) { pinDialog = true }
-            SwitchItem(Icons.Outlined.VisibilityOff, s["secure_screen"], s["secure_hint"], app.lock.secure) { app.lock.updateSecure(it) }
-            SettingsItem(Icons.Outlined.Backup, s["backup_export"], s["backup_hint"]) {
+            SettingsItem(Ic.Password, s["pin_code"], if (app.lock.enabled) s["pin_on"] else s["pin_off"]) { pinDialog = true }
+            SwitchItem(Ic.VisibilityOff, s["secure_screen"], s["secure_hint"], app.lock.secure) { app.lock.updateSecure(it) }
+            SettingsItem(Ic.Backup, s["backup_export"], s["backup_hint"]) {
                 val date = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date())
                 exportLauncher.launch("illusion-backup-$date.illb")
             }
-            SettingsItem(Icons.Outlined.Restore, s["backup_import"]) { importLauncher.launch(arrayOf("*/*")) }
+            SettingsItem(Ic.Restore, s["backup_import"]) { importLauncher.launch(arrayOf("*/*")) }
 
             SectionHeader(s["about"])
-            SettingsItem(Icons.Outlined.SystemUpdate, s["check_updates"] + if (checking) " …" else "",
+            SettingsItem(Ic.SystemUpdate, s["check_updates"] + if (checking) " …" else "",
                 s["version"] + " " + BuildConfig.VERSION_NAME + " (" + BuildConfig.VERSION_CODE + ")") {
                 if (checking) return@SettingsItem
                 checking = true
@@ -227,6 +210,8 @@ fun SettingsScreen(nav: Nav) {
                     checking = false
                 }
             }
+            Text(s["emoji_credit"], color = Color(t.secondary), fontSize = 12.sp,
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp))
             Spacer(Modifier.height(24.dp + LocalBottomInset.current))
         }
     }
@@ -349,7 +334,7 @@ fun ThemesScreen(nav: Nav) {
             IconButton(onClick = {
                 val th = tm.import(readClipboard(ctx))
                 toast(ctx, if (th != null) s["imported"] + ": " + th.name else s["invalid_json"])
-            }) { Icon(Icons.Outlined.ContentPaste, null, tint = Color.White) }
+            }) { Icon(Ic.ContentPaste, null, tint = Color.White) }
         })
         LazyColumn(Modifier.fillMaxSize()) {
             items(tm.themes.toList(), key = { it.id }) { th ->
@@ -366,11 +351,11 @@ fun ThemesScreen(nav: Nav) {
                     Spacer(Modifier.width(12.dp))
                     Text(th.name, color = Color(t.text), modifier = Modifier.weight(1f))
                     IconButton(onClick = { copyToClipboard(ctx, tm.export(th)); toast(ctx, s["copied"]) }) {
-                        Icon(Icons.Outlined.ContentCopy, null, tint = Color(t.secondary))
+                        Icon(Ic.ContentCopy, null, tint = Color(t.secondary))
                     }
                     if (!th.builtIn) {
-                        IconButton(onClick = { nav.go(Screen.ThemeEdit(th.id)) }) { Icon(Icons.Outlined.Edit, null, tint = Color(t.secondary)) }
-                        IconButton(onClick = { tm.delete(th.id) }) { Icon(Icons.Outlined.Delete, null, tint = Color(t.secondary)) }
+                        IconButton(onClick = { nav.go(Screen.ThemeEdit(th.id)) }) { Icon(Ic.Edit, null, tint = Color(t.secondary)) }
+                        IconButton(onClick = { tm.delete(th.id) }) { Icon(Ic.Delete, null, tint = Color(t.secondary)) }
                     }
                 }
             }
@@ -432,7 +417,7 @@ fun ThemeEditScreen(nav: Nav, id: String) {
 
     Column(Modifier.fillMaxSize()) {
         TgTopBar(s["theme_editor"], onBack = { nav.back() }, actions = {
-            IconButton(onClick = { tm.save(th); tm.select(th.id); nav.back() }) { Icon(Icons.Outlined.Check, null, tint = Color.White) }
+            IconButton(onClick = { tm.save(th); tm.select(th.id); nav.back() }) { Icon(Ic.Check, null, tint = Color.White) }
         })
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
             ThemePreview(th)
@@ -474,7 +459,7 @@ fun LanguagesScreen(nav: Nav) {
             IconButton(onClick = {
                 val l = lm.import(readClipboard(ctx))
                 toast(ctx, if (l != null) s["imported"] + ": " + l.name else s["invalid_json"])
-            }) { Icon(Icons.Outlined.ContentPaste, null, tint = Color.White) }
+            }) { Icon(Ic.ContentPaste, null, tint = Color.White) }
         })
         LazyColumn(Modifier.fillMaxSize()) {
             items(lm.langs.toList(), key = { it.code }) { l ->
@@ -488,11 +473,11 @@ fun LanguagesScreen(nav: Nav) {
                         Text(l.code, color = Color(t.secondary), fontSize = 12.sp)
                     }
                     IconButton(onClick = { copyToClipboard(ctx, lm.export(l)); toast(ctx, s["copied"]) }) {
-                        Icon(Icons.Outlined.ContentCopy, null, tint = Color(t.secondary))
+                        Icon(Ic.ContentCopy, null, tint = Color(t.secondary))
                     }
                     if (!l.builtIn) {
-                        IconButton(onClick = { nav.go(Screen.LangEdit(l.code)) }) { Icon(Icons.Outlined.Edit, null, tint = Color(t.secondary)) }
-                        IconButton(onClick = { lm.delete(l.code) }) { Icon(Icons.Outlined.Delete, null, tint = Color(t.secondary)) }
+                        IconButton(onClick = { nav.go(Screen.LangEdit(l.code)) }) { Icon(Ic.Edit, null, tint = Color(t.secondary)) }
+                        IconButton(onClick = { lm.delete(l.code) }) { Icon(Ic.Delete, null, tint = Color(t.secondary)) }
                     }
                 }
             }
@@ -559,7 +544,7 @@ fun LangEditScreen(nav: Nav, code: String) {
     Column(Modifier.fillMaxSize()) {
         TgTopBar(s["edit_language"], subtitle = code, onBack = { nav.back() }, actions = {
             IconButton(onClick = { lm.save(orig.copy(name = name, strings = LinkedHashMap(edits))); nav.back() }) {
-                Icon(Icons.Outlined.Check, null, tint = Color.White)
+                Icon(Ic.Check, null, tint = Color.White)
             }
         })
         LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {

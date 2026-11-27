@@ -1,5 +1,6 @@
 package com.illusion.messenger.ui
 
+import com.illusion.messenger.ui.icons.Ic
 import android.Manifest
 import android.app.Activity
 import android.content.ActivityNotFoundException
@@ -44,28 +45,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.InlineTextContent
 import androidx.compose.foundation.text.appendInlineContent
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.InsertDriveFile
-import androidx.compose.material.icons.automirrored.outlined.Reply
-import androidx.compose.material.icons.automirrored.rounded.Send
-import androidx.compose.material.icons.outlined.Add
-import androidx.compose.material.icons.rounded.Call
-import androidx.compose.material.icons.outlined.Group
-import androidx.compose.material.icons.outlined.MoreVert
-import androidx.compose.material.icons.outlined.AttachFile
-import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.Edit
-import androidx.compose.material.icons.outlined.EmojiEmotions
-import androidx.compose.material.icons.outlined.Keyboard
-import androidx.compose.material.icons.outlined.Lock
-import androidx.compose.material.icons.outlined.Mic
-import androidx.compose.material.icons.rounded.Pause
-import androidx.compose.material.icons.outlined.Photo
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.outlined.Search
-import androidx.compose.material.icons.outlined.Timer
-import androidx.compose.material.icons.outlined.Videocam
-import androidx.compose.material.icons.outlined.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -76,6 +55,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
+import androidx.compose.material3.ScrollableTabRow
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
@@ -83,6 +63,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -183,7 +164,8 @@ fun ChatScreen(nav: Nav, peerId: String) {
     var recording by remember { mutableStateOf(false) }
     var recStart by remember { mutableLongStateOf(0L) }
     var recElapsed by remember { mutableLongStateOf(0L) }
-    var pendingVideo by remember { mutableStateOf<File?>(null) }
+    // Путь, а не File: так он переживает пересоздание экрана, пока открыта камера
+    var pendingVideoPath by rememberSaveable { mutableStateOf<String?>(null) }
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var lastTypingSent by remember { mutableLongStateOf(0L) }
     val listState = rememberLazyListState()
@@ -246,24 +228,53 @@ fun ChatScreen(nav: Nav, peerId: String) {
     }
 
     val videoLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
-        val f = pendingVideo
-        if (r.resultCode == Activity.RESULT_OK && f != null && f.exists() && f.length() > 0) sendFile(f, MsgKind.VIDEO, "mp4")
-        pendingVideo = null
+        val f = pendingVideoPath?.let { File(it) }
+        pendingVideoPath = null
+        if (r.resultCode == Activity.RESULT_OK && f != null && f.exists() && f.length() > 0) {
+            val reply = takeReply()
+            scope.launch {
+                if (f.length() > P2PNode.MAX_MEDIA) { f.delete(); toast(ctx, s["file_too_large"]); return@launch }
+                val name = withContext(Dispatchers.IO) { runCatching { store.saveMedia(f.readBytes(), "mp4") }.getOrNull().also { f.delete() } }
+                if (name != null) node.send(peerId, MsgKind.VIDEO, "", name, replyTo = reply) else toast(ctx, s["camera_failed"])
+            }
+        } else f?.delete()
+    }
+    fun launchVideoCamera() {
+        try {
+            val dir = File(ctx.cacheDir, "capture").apply { mkdirs() }
+            val f = File(dir, "video_${System.currentTimeMillis()}.mp4")
+            val uri = FileProvider.getUriForFile(ctx, ctx.packageName + ".files", f)
+            val intent = Intent(MediaStore.ACTION_VIDEO_CAPTURE).apply {
+                putExtra(MediaStore.EXTRA_OUTPUT, uri)
+                putExtra(MediaStore.EXTRA_DURATION_LIMIT, 60)
+                putExtra(MediaStore.EXTRA_VIDEO_QUALITY, 0)
+                putExtra("android.intent.extras.CAMERA_FACING", 1)
+                putExtra("android.intent.extra.USE_FRONT_CAMERA", true)
+                addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            pendingVideoPath = f.absolutePath
+            videoLauncher.launch(intent)
+        } catch (e: ActivityNotFoundException) {
+            pendingVideoPath = null; toast(ctx, s["no_camera_app"])
+        } catch (e: Exception) {
+            // SecurityException и прочее: не роняем приложение, а показываем причину
+            pendingVideoPath = null; toast(ctx, s["camera_failed"] + ": " + (e.message ?: e.javaClass.simpleName))
+        }
+    }
+
+    /**
+     * Android запрещает открывать системную камеру приложению, которое объявило разрешение CAMERA
+     * (оно нужно нам для видеозвонков), но ещё не получило его — иначе SecurityException и вылет.
+     * Поэтому сначала спрашиваем камеру (и микрофон — для звука в видео).
+     */
+    val videoPermissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { res ->
+        if (res[Manifest.permission.CAMERA] == true) launchVideoCamera() else toast(ctx, s["camera_permission"])
     }
     fun recordVideo() {
-        val dir = File(ctx.cacheDir, "capture").apply { mkdirs() }
-        val f = File(dir, "video_${System.currentTimeMillis()}.mp4")
-        pendingVideo = f
-        val uri = FileProvider.getUriForFile(ctx, ctx.packageName + ".files", f)
-        val intent = Intent(MediaStore.ACTION_VIDEO_CAPTURE).apply {
-            putExtra(MediaStore.EXTRA_OUTPUT, uri)
-            putExtra(MediaStore.EXTRA_DURATION_LIMIT, 60)
-            putExtra(MediaStore.EXTRA_VIDEO_QUALITY, 0)
-            putExtra("android.intent.extras.CAMERA_FACING", 1)
-            putExtra("android.intent.extra.USE_FRONT_CAMERA", true)
-            addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        }
-        try { videoLauncher.launch(intent) } catch (e: ActivityNotFoundException) { toast(ctx, s["no_camera_app"]) }
+        AudioPlayer.stop()
+        val need = listOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO)
+            .filter { ContextCompat.checkSelfPermission(ctx, it) != PackageManager.PERMISSION_GRANTED }
+        if (need.isEmpty()) launchVideoCamera() else videoPermissions.launch(need.toTypedArray())
     }
 
     val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
@@ -330,24 +341,24 @@ fun ChatScreen(nav: Nav, peerId: String) {
                 },
                 actions = {
                     if (searchMode) IconButton(onClick = { searchMode = false; query = "" }) {
-                        Icon(Icons.Outlined.Close, null, tint = Color.White)
+                        Icon(Ic.Close, null, tint = Color.White)
                     }
                     if (keyWarning != null) IconButton(onClick = { showInfo = true }) {
-                        Icon(Icons.Outlined.Warning, null, tint = Color(0xFFFFC107))
+                        Icon(Ic.Warning, null, tint = Color(0xFFFFC107))
                     }
-                    if (!isGroup) IconButton(onClick = { call(false) }) { Icon(Icons.Rounded.Call, s["audio_call"], tint = Color.White) }
+                    if (!isGroup) IconButton(onClick = { call(false) }) { Icon(Ic.Call, s["audio_call"], tint = Color.White) }
                     Box {
-                        IconButton(onClick = { chatMenu = true }) { Icon(Icons.Outlined.MoreVert, null, tint = Color.White) }
+                        IconButton(onClick = { chatMenu = true }) { Icon(Ic.MoreVert, null, tint = Color.White) }
                         DropdownMenu(expanded = chatMenu, onDismissRequest = { chatMenu = false }) {
-                            if (!isGroup) DropdownMenuItem(text = { Text(s["video_call"]) }, leadingIcon = { Icon(Icons.Outlined.Videocam, null) },
+                            if (!isGroup) DropdownMenuItem(text = { Text(s["video_call"]) }, leadingIcon = { Icon(Ic.Videocam, null) },
                                 onClick = { chatMenu = false; call(true) })
-                            DropdownMenuItem(text = { Text(s["search_in_chat"]) }, leadingIcon = { Icon(Icons.Outlined.Search, null) },
+                            DropdownMenuItem(text = { Text(s["search_in_chat"]) }, leadingIcon = { Icon(Ic.Search, null) },
                                 onClick = { chatMenu = false; searchMode = true; query = "" })
-                            DropdownMenuItem(text = { Text(s["disappearing"]) }, leadingIcon = { Icon(Icons.Outlined.Timer, null) },
+                            DropdownMenuItem(text = { Text(s["disappearing"]) }, leadingIcon = { Icon(Ic.Timer, null) },
                                 onClick = { chatMenu = false; showTimer = true })
-                            if (isGroup) DropdownMenuItem(text = { Text(s["group_info"]) }, leadingIcon = { Icon(Icons.Outlined.Group, null) },
+                            if (isGroup) DropdownMenuItem(text = { Text(s["group_info"]) }, leadingIcon = { Icon(Ic.Group, null) },
                                 onClick = { chatMenu = false; nav.go(Screen.GroupInfo(peerId)) })
-                            else DropdownMenuItem(text = { Text(s["safety_code"]) }, leadingIcon = { Icon(Icons.Outlined.Lock, null) },
+                            else DropdownMenuItem(text = { Text(s["safety_code"]) }, leadingIcon = { Icon(Ic.Lock, null) },
                                 onClick = { chatMenu = false; showInfo = true })
                         }
                     }
@@ -381,7 +392,7 @@ fun ChatScreen(nav: Nav, peerId: String) {
             val bar = editing ?: replyTo
             if (bar != null) Surface(color = Color(t.background)) {
                 Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(if (editing != null) Icons.Outlined.Edit else Icons.AutoMirrored.Outlined.Reply, null, tint = Color(t.accent))
+                    Icon(if (editing != null) Ic.Edit else Ic.Reply, null, tint = Color(t.accent))
                     Spacer(Modifier.width(10.dp))
                     Box(Modifier.width(2.dp).height(34.dp).background(Color(t.accent)))
                     Spacer(Modifier.width(8.dp))
@@ -393,7 +404,7 @@ fun ChatScreen(nav: Nav, peerId: String) {
                     IconButton(onClick = {
                         if (editing != null) text = TextFieldValue("")
                         editing = null; replyTo = null
-                    }) { Icon(Icons.Outlined.Close, null, tint = Color(t.secondary)) }
+                    }) { Icon(Ic.Close, null, tint = Color(t.secondary)) }
                 }
             }
 
@@ -409,13 +420,13 @@ fun ChatScreen(nav: Nav, peerId: String) {
                         Text(formatDuration(recElapsed), color = Color(t.text), fontFamily = FontFamily.Monospace)
                         Spacer(Modifier.width(12.dp))
                         Text(s["recording"], color = Color(t.secondary), modifier = Modifier.weight(1f))
-                        IconButton(onClick = { recorder.cancel(); recording = false }) { Icon(Icons.Outlined.Close, null, tint = Color(t.secondary)) }
+                        IconButton(onClick = { recorder.cancel(); recording = false }) { Icon(Ic.Close, null, tint = Color(t.secondary)) }
                         IconButton(onClick = {
                             val elapsed = recElapsed
                             val f = recorder.stop()
                             recording = false
                             if (f != null) { if (elapsed > 700) sendFile(f, MsgKind.VOICE, "m4a") else f.delete() }
-                        }) { Icon(Icons.AutoMirrored.Rounded.Send, null, tint = Color(t.accent)) }
+                        }) { Icon(Ic.Send, null, tint = Color(t.accent)) }
                     }
                 }
             } else {
@@ -426,7 +437,7 @@ fun ChatScreen(nav: Nav, peerId: String) {
                             panel = !panel
                             if (panel) keyboard?.hide() else keyboard?.show()
                         }) {
-                            Icon(if (panel) Icons.Outlined.Keyboard else Icons.Outlined.EmojiEmotions, null, tint = Color(t.secondary))
+                            Icon(if (panel) Ic.Keyboard else Ic.EmojiEmotions, null, tint = Color(t.secondary))
                         }
                         TextField(
                             value = text,
@@ -443,22 +454,22 @@ fun ChatScreen(nav: Nav, peerId: String) {
                         )
                         if (text.text.isBlank() && editing == null) {
                             Box {
-                                IconButton(onClick = { attachMenu = true }) { Icon(Icons.Outlined.AttachFile, s["attach"], tint = Color(t.secondary)) }
+                                IconButton(onClick = { attachMenu = true }) { Icon(Ic.AttachFile, s["attach"], tint = Color(t.secondary)) }
                                 DropdownMenu(expanded = attachMenu, onDismissRequest = { attachMenu = false }) {
-                                    DropdownMenuItem(text = { Text(s["photo"]) }, leadingIcon = { Icon(Icons.Outlined.Photo, null) }, onClick = {
+                                    DropdownMenuItem(text = { Text(s["photo"]) }, leadingIcon = { Icon(Ic.Photo, null) }, onClick = {
                                         attachMenu = false
                                         photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                                     })
-                                    DropdownMenuItem(text = { Text(s["file"]) }, leadingIcon = { Icon(Icons.AutoMirrored.Outlined.InsertDriveFile, null) }, onClick = {
+                                    DropdownMenuItem(text = { Text(s["file"]) }, leadingIcon = { Icon(Ic.InsertDriveFile, null) }, onClick = {
                                         attachMenu = false
                                         filePicker.launch("*/*")
                                     })
                                 }
                             }
-                            IconButton(onClick = { recordVideo() }) { Icon(Icons.Outlined.Videocam, null, tint = Color(t.secondary)) }
-                            IconButton(onClick = { startRecording() }) { Icon(Icons.Outlined.Mic, null, tint = Color(t.secondary)) }
+                            IconButton(onClick = { recordVideo() }) { Icon(Ic.Videocam, null, tint = Color(t.secondary)) }
+                            IconButton(onClick = { startRecording() }) { Icon(Ic.Mic, null, tint = Color(t.secondary)) }
                         } else {
-                            IconButton(onClick = { sendText() }) { Icon(Icons.AutoMirrored.Rounded.Send, null, tint = Color(t.accent)) }
+                            IconButton(onClick = { sendText() }) { Icon(Ic.Send, null, tint = Color(t.accent)) }
                         }
                     }
                 }
@@ -609,9 +620,12 @@ private fun Reactions(m: ChatMessage) {
     val t = LocalAppTheme.current
     Row(Modifier.padding(top = 3.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         m.reactions.values.groupingBy { it }.eachCount().forEach { (e, n) ->
-            Text(if (n > 1) "$e $n" else e, fontSize = 14.sp, color = Color(t.text),
-                modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(Color(t.accent).copy(alpha = 0.18f))
-                    .padding(horizontal = 6.dp, vertical = 1.dp))
+            val noto = if (NotoEmoji.volumetric) NotoEmoji.byText[e] else null
+            Row(Modifier.clip(RoundedCornerShape(10.dp)).background(Color(t.accent).copy(alpha = 0.18f))
+                .padding(horizontal = 6.dp, vertical = 1.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (noto != null) NotoStatic(noto, 17.dp) else Text(e, fontSize = 14.sp, color = Color(t.text))
+                if (n > 1) Text(" $n", fontSize = 13.sp, color = Color(t.text))
+            }
         }
     }
 }
@@ -648,8 +662,18 @@ fun MessageBubble(m: ChatMessage, nameOf: (ChatMessage) -> String, showSender: B
             fontSize = 13.sp, maxLines = 1)
     }
 
+    val bigEmoji = if (m.kind == MsgKind.TEXT) remember(m.text, store.emojis.size, NotoEmoji.volumetric, NotoEmoji.own) {
+        NotoEmoji.bigEmojiTokens(m.text, store.emojis.map { it.code }.toSet())
+    } else null
+
     Column(Modifier.fillMaxWidth().padding(vertical = 2.dp), horizontalAlignment = align) {
-        when (m.kind) {
+        if (bigEmoji != null) Column(mod, horizontalAlignment = align) {
+            senderLabel()
+            m.replyTo?.let { ReplyQuote(it, nameOf) }
+            BigEmojiRow(bigEmoji)
+            Reactions(m)
+            MetaRow(m, pill = true)
+        } else when (m.kind) {
             MsgKind.STICKER -> Column(mod, horizontalAlignment = align) {
                 senderLabel()
                 m.replyTo?.let { ReplyQuote(it, nameOf) }
@@ -679,7 +703,7 @@ fun MessageBubble(m: ChatMessage, nameOf: (ChatMessage) -> String, showSender: B
                             else Text("📷", fontSize = 48.sp)
                         }
                         MsgKind.FILE -> Row(Modifier.align(Alignment.Start).widthIn(min = 180.dp), verticalAlignment = Alignment.CenterVertically) {
-                            FileIconBox(Color(t.accent)) { Icon(Icons.AutoMirrored.Outlined.InsertDriveFile, null, tint = Color.White) }
+                            FileIconBox(Color(t.accent)) { Icon(Ic.InsertDriveFile, null, tint = Color.White) }
                             Spacer(Modifier.width(10.dp))
                             Column {
                                 Text(m.fileName ?: "file", color = Color(t.text), fontWeight = FontWeight.SemiBold,
@@ -719,33 +743,65 @@ private fun MetaRow(m: ChatMessage, pill: Boolean) {
     }
 }
 
-/** Текст со своими смайликами: «:code:» заменяется картинкой. */
+/** Текст со смайликами: свои «:code:» и объёмные Noto заменяются картинками прямо в строке. */
 @Composable
 fun EmojiText(text: String, color: Color, fontSize: TextUnit = 16.sp) {
     val store = IllusionApp.instance.store
     val emojiMap = store.emojis.associateBy { it.code }
-    val matches = P2PNode.EMOJI_RE.findAll(text).filter { it.groupValues[1] in emojiMap }.toList()
-    if (matches.isEmpty()) {
-        Text(text, color = color, fontSize = fontSize)
-    } else {
-        val onlyEmoji = P2PNode.EMOJI_RE.replace(text, "").isBlank() && matches.size <= 3
-        val sz = if (onlyEmoji) 48.sp else 22.sp
-        val annotated = buildAnnotatedString {
-            var last = 0
-            matches.forEach { mr ->
-                append(text.substring(last, mr.range.first))
-                appendInlineContent(mr.groupValues[1], mr.value)
-                last = mr.range.last + 1
-            }
-            append(text.substring(last))
+    // (позиция, длина, id картинки)
+    val spans = remember(text, emojiMap.keys, NotoEmoji.volumetric) {
+        val list = mutableListOf<Triple<IntRange, String, String>>()
+        P2PNode.EMOJI_RE.findAll(text).filter { it.groupValues[1] in emojiMap }
+            .forEach { list += Triple(it.range, it.value, "c:" + it.groupValues[1]) }
+        if (NotoEmoji.volumetric) NotoEmoji.REGEX.findAll(text).forEach { m ->
+            if (list.none { it.first.first <= m.range.last && m.range.first <= it.first.last })
+                NotoEmoji.byText[m.value]?.let { list += Triple(m.range, m.value, "n:" + it.cp) }
         }
-        val inline = matches.map { it.groupValues[1] }.toSet().associateWith { code ->
-            InlineTextContent(Placeholder(sz, sz, PlaceholderVerticalAlign.Center)) {
+        list.sortedBy { it.first.first }
+    }
+    if (spans.isEmpty()) { Text(text, color = color, fontSize = fontSize); return }
+    val sz = (fontSize.value * 1.3f).sp
+    val annotated = buildAnnotatedString {
+        var last = 0
+        spans.forEach { (r, raw, id) ->
+            append(text.substring(last, r.first))
+            appendInlineContent(id, raw)
+            last = r.last + 1
+        }
+        if (last < text.length) append(text.substring(last).removePrefix("\uFE0F"))
+    }
+    val inline = spans.map { it.third }.toSet().associateWith { id ->
+        InlineTextContent(Placeholder(sz, sz, PlaceholderVerticalAlign.Center)) {
+            if (id.startsWith("c:")) {
+                val code = id.removePrefix("c:")
                 val img = remember(code) { emojiMap[code]?.let { Images.load(store.media(it.file), 128) } }
                 if (img != null) Image(img, code, Modifier.fillMaxSize())
+            } else {
+                val e = NotoEmoji.ALL.firstOrNull { it.cp == id.removePrefix("n:") }
+                val img = remember(id, NotoEmoji.own) { e?.let { NotoEmoji.static(it.cp) } }
+                if (img != null) Image(img, e?.emoji, Modifier.fillMaxSize())
             }
         }
-        Text(annotated, color = color, fontSize = fontSize, inlineContent = inline)
+    }
+    Text(annotated, color = color, fontSize = fontSize, inlineContent = inline)
+}
+
+/** Сообщение из 1–3 смайликов: крупно и без «пузыря», объёмные — с анимацией, как в Telegram. */
+@Composable
+fun BigEmojiRow(tokens: List<String>) {
+    val store = IllusionApp.instance.store
+    val size = when (tokens.size) { 1 -> 116.dp; 2 -> 92.dp; else -> 76.dp }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        tokens.forEach { tok ->
+            val noto = NotoEmoji.byText[tok]
+            if (noto != null) NotoAnimated(noto, size)
+            else {
+                val code = tok.trim(':')
+                val e = store.emojis.firstOrNull { it.code == code }
+                val img = remember(code, e?.file) { e?.let { Images.load(store.media(it.file), 256) } }
+                if (img != null) Image(img, code, Modifier.size(size)) else Text(tok, fontSize = 40.sp)
+            }
+        }
     }
 }
 
@@ -763,7 +819,7 @@ fun VoiceBubble(file: File) {
         Box(
             Modifier.size(42.dp).clip(CircleShape).background(Color(t.accent)).clickable { AudioPlayer.toggle(file) },
             contentAlignment = Alignment.Center
-        ) { Icon(if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, null, tint = Color.White) }
+        ) { Icon(if (playing) Ic.Pause else Ic.PlayArrow, null, tint = Color.White) }
         Spacer(Modifier.width(8.dp))
         Column(Modifier.weight(1f)) {
             val active = Color(t.accent)
@@ -819,7 +875,7 @@ fun VideoCircle(file: File) {
         } else {
             if (thumb != null) Image(thumb, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
             Box(Modifier.size(52.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.45f)), contentAlignment = Alignment.Center) {
-                Icon(Icons.Rounded.PlayArrow, null, tint = Color.White, modifier = Modifier.size(34.dp))
+                Icon(Ic.PlayArrow, null, tint = Color.White, modifier = Modifier.size(34.dp))
             }
         }
     }
@@ -848,15 +904,19 @@ fun EmojiStickerPanel(
     var packIdx by remember { mutableIntStateOf(0) }
 
     Column(Modifier.fillMaxWidth().height(300.dp).background(Color(t.background))) {
-        TabRow(selectedTabIndex = tab, containerColor = Color(t.background), contentColor = Color(t.accent)) {
+        ScrollableTabRow(selectedTabIndex = tab, containerColor = Color(t.background), contentColor = Color(t.accent), edgePadding = 8.dp) {
             Tab(selected = tab == 0, onClick = { tab = 0 }, text = { Text(s["standard"]) })
             Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text(s["my_emoji"]) })
             Tab(selected = tab == 2, onClick = { tab = 2 }, text = { Text(s["stickers"]) })
+            Tab(selected = tab == 3, onClick = { tab = 3 }, text = { Text(s["own_emoji_tab"]) })
         }
         when (tab) {
             0 -> LazyVerticalGrid(GridCells.Adaptive(44.dp), Modifier.fillMaxSize()) {
                 gridItems(STANDARD_EMOJI) { e ->
-                    Box(Modifier.size(44.dp).clickable { onEmoji(e) }, contentAlignment = Alignment.Center) { Text(e, fontSize = 26.sp) }
+                    val noto = if (NotoEmoji.volumetric) NotoEmoji.byText[e] else null
+                    Box(Modifier.size(44.dp).clip(RoundedCornerShape(12.dp)).clickable { onEmoji(e) }, contentAlignment = Alignment.Center) {
+                        if (noto != null) NotoStatic(noto, 32.dp) else Text(e, fontSize = 26.sp)
+                    }
                 }
             }
             1 -> LazyVerticalGrid(GridCells.Adaptive(56.dp), Modifier.fillMaxSize().padding(4.dp)) {
@@ -869,7 +929,7 @@ fun EmojiStickerPanel(
                     }
                 }
             }
-            else -> {
+            2 -> {
                 val packs = store.packs.toList()
                 LazyRow(Modifier.fillMaxWidth().padding(4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     items(packs.size) { i ->
@@ -896,6 +956,15 @@ fun EmojiStickerPanel(
                     }
                 }
             }
+            // Свои анимированные «Иллюзия» — двигаются прямо в панели, как в Telegram
+            else -> LazyVerticalGrid(GridCells.Adaptive(62.dp), Modifier.fillMaxSize().padding(4.dp)) {
+                gridItems(NotoEmoji.ownList, key = { it.cp }) { e ->
+                    Box(Modifier.size(62.dp).clip(RoundedCornerShape(14.dp)).clickable { onEmoji(e.emoji) },
+                        contentAlignment = Alignment.Center) {
+                        NotoAnimated(e, 46.dp, forceOwn = true)
+                    }
+                }
+            }
         }
     }
 }
@@ -906,5 +975,5 @@ fun AddTile(size: androidx.compose.ui.unit.Dp, onClick: () -> Unit) {
     Box(
         Modifier.size(size).padding(6.dp).clip(RoundedCornerShape(12.dp)).background(Color(t.bubbleIn)).clickable(onClick = onClick),
         contentAlignment = Alignment.Center
-    ) { Icon(Icons.Outlined.Add, null, tint = Color(t.accent)) }
+    ) { Icon(Ic.Add, null, tint = Color(t.accent)) }
 }

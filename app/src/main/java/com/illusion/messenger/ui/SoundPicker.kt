@@ -1,5 +1,6 @@
 package com.illusion.messenger.ui
 
+import com.illusion.messenger.ui.icons.Ic
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -7,8 +8,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.MusicNote
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
@@ -36,7 +35,7 @@ fun NotificationSoundItem() {
     var current by remember { mutableStateOf(Notifier.soundKey(ctx)) }
     var open by remember { mutableStateOf(false) }
 
-    SettingsItem(Icons.Outlined.MusicNote, s["notif_sound"], s["sound_" + current]) { open = true }
+    SettingsItem(Ic.MusicNote, s["notif_sound"], s["sound_" + current]) { open = true }
 
     if (open) {
         var choice by remember { mutableStateOf(current) }

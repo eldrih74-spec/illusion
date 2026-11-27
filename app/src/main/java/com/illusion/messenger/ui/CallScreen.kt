@@ -1,5 +1,6 @@
 package com.illusion.messenger.ui
 
+import com.illusion.messenger.ui.icons.Ic
 import android.Manifest
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -19,15 +20,6 @@ import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Call
-import androidx.compose.material.icons.rounded.CallEnd
-import androidx.compose.material.icons.outlined.Cameraswitch
-import androidx.compose.material.icons.outlined.Mic
-import androidx.compose.material.icons.outlined.MicOff
-import androidx.compose.material.icons.automirrored.outlined.VolumeUp
-import androidx.compose.material.icons.outlined.Videocam
-import androidx.compose.material.icons.outlined.VideocamOff
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -146,23 +138,23 @@ fun CallScreen() {
         Column(Modifier.align(Alignment.BottomCenter).systemBarsPadding().padding(bottom = 40.dp)) {
             if (calls.state == CallState.INCOMING) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                    RoundButton(Icons.Rounded.CallEnd, Color(0xFFE53935), s["decline"]) { calls.decline() }
-                    RoundButton(if (calls.video) Icons.Outlined.Videocam else Icons.Rounded.Call, Color(0xFF43A047), s["accept"]) { accept() }
+                    RoundButton(Ic.CallEnd, Color(0xFFE53935), s["decline"]) { calls.decline() }
+                    RoundButton(if (calls.video) Ic.Videocam else Ic.Call, Color(0xFF43A047), s["accept"]) { accept() }
                 }
             } else {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                    RoundButton(if (calls.muted) Icons.Outlined.MicOff else Icons.Outlined.Mic,
+                    RoundButton(if (calls.muted) Ic.MicOff else Ic.Mic,
                         if (calls.muted) Color.White.copy(alpha = 0.45f) else Color.White.copy(alpha = 0.18f)) { calls.toggleMute() }
-                    RoundButton(Icons.AutoMirrored.Outlined.VolumeUp,
+                    RoundButton(Ic.VolumeUp,
                         if (calls.speaker) Color.White.copy(alpha = 0.45f) else Color.White.copy(alpha = 0.18f)) { calls.toggleSpeaker() }
                     if (calls.video) {
-                        RoundButton(if (calls.cameraOn) Icons.Outlined.Videocam else Icons.Outlined.VideocamOff, Color.White.copy(alpha = 0.18f)) { calls.toggleCamera() }
-                        RoundButton(Icons.Outlined.Cameraswitch, Color.White.copy(alpha = 0.18f)) { calls.switchCamera() }
+                        RoundButton(if (calls.cameraOn) Ic.Videocam else Ic.VideocamOff, Color.White.copy(alpha = 0.18f)) { calls.toggleCamera() }
+                        RoundButton(Ic.Cameraswitch, Color.White.copy(alpha = 0.18f)) { calls.switchCamera() }
                     }
                 }
                 Spacer(Modifier.height(24.dp))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
-                    RoundButton(Icons.Rounded.CallEnd, Color(0xFFE53935), s["hang_up"]) { calls.hangup() }
+                    RoundButton(Ic.CallEnd, Color(0xFFE53935), s["hang_up"]) { calls.hangup() }
                 }
             }
         }

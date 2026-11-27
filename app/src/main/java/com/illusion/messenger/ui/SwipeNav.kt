@@ -12,6 +12,7 @@ import androidx.compose.foundation.gestures.horizontalDrag
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -28,6 +29,7 @@ import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.dp
 import com.illusion.messenger.theme.LocalAppTheme
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
 
 /**
@@ -66,9 +68,10 @@ fun SwipeNavHost(nav: Nav, screen: @Composable (Screen) -> Unit) {
                         total = over
                     } ?: return@awaitEachGesture
 
+                    // UNDISPATCHED: сдвиг применяется сразу, а не «догоняет» потом и не сбивает анимацию отпускания
                     fun show() {
                         val v = if (canBack) total.coerceAtLeast(0f) else total * 0.35f
-                        scope.launch { dx.snapTo(v) }
+                        scope.launch(start = CoroutineStart.UNDISPATCHED) { dx.snapTo(v) }
                     }
                     show()
                     horizontalDrag(start.id) { ch ->
@@ -82,10 +85,12 @@ fun SwipeNavHost(nav: Nav, screen: @Composable (Screen) -> Unit) {
                     val v = vt.calculateVelocity().x
                     if (canBack) {
                         val go = total > w * 0.33f || (v > 1100f && total > w * 0.06f)
-                        scope.launch {
+                        val from = top
+                        scope.launch(start = CoroutineStart.UNDISPATCHED) {
                             if (go) {
                                 dx.animateTo(w, tween(170))
-                                nav.back()
+                                // Системный жест «Назад» мог уже закрыть этот экран — второй раз не уходим
+                                if (nav.top == from) nav.back()
                                 dx.snapTo(0f)
                             } else dx.animateTo(0f, spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow))
                         }
@@ -96,7 +101,7 @@ fun SwipeNavHost(nav: Nav, screen: @Composable (Screen) -> Unit) {
                             (total > w * 0.25f || v > 900f) && i > 0 -> i - 1
                             else -> null
                         }
-                        scope.launch {
+                        scope.launch(start = CoroutineStart.UNDISPATCHED) {
                             if (next != null) {
                                 nav.tab(Tab.entries[next].screen)
                                 // новая вкладка «въезжает» с той стороны, куда вели палец
@@ -114,7 +119,11 @@ fun SwipeNavHost(nav: Nav, screen: @Composable (Screen) -> Unit) {
             if (canBack && showPrev && dx.value > 0f && prev != null) {
                 Box(Modifier.fillMaxSize()
                     .graphicsLayer { translationX = -width * 0.28f * (1f - progress) }
-                    .background(Color(t.background))) { key(prev) { screen(prev) } }
+                    .background(Color(t.background))) {
+                    // Если возвращаемся на вкладку — у неё будет нижняя панель, отступы такие же, как после возврата
+                    val inset = if (nav.stack.size == 2 && Tab.of(prev) != null) (BOTTOM_BAR_HEIGHT + 40).dp else 0.dp
+                    CompositionLocalProvider(LocalBottomInset provides inset) { key(prev) { screen(prev) } }
+                }
                 Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.28f * (1f - progress))))
             }
         }
