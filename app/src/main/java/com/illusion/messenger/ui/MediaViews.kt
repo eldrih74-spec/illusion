@@ -89,11 +89,11 @@ fun openMedia(ctx: Context, file: File, name: String?, share: Boolean) {
 fun SwitchItem(icon: ImageVector, title: String, subtitle: String?, checked: Boolean, onChange: (Boolean) -> Unit) {
     val t = LocalAppTheme.current
     Row(
-        Modifier.fillMaxWidth().clickable { onChange(!checked) }.padding(horizontal = 16.dp, vertical = 10.dp),
+        Modifier.roundedRow().clickable { onChange(!checked) }.padding(horizontal = 10.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Icon(icon, contentDescription = null, tint = Color(t.secondary))
-        Spacer(Modifier.width(24.dp))
+        IconTile(icon)
+        Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
             Text(title, color = Color(t.text), fontSize = 16.sp)
             if (subtitle != null) Text(subtitle, color = Color(t.secondary), fontSize = 13.sp)

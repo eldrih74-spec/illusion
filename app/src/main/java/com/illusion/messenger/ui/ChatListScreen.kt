@@ -17,12 +17,12 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.Group
-import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.filled.Menu
-import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Group
+import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.outlined.Menu
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -102,7 +102,7 @@ fun ChatListScreen(nav: Nav) {
                 title = s["app_name"],
                 actions = {
                     IconButton(onClick = { searching = !searching; if (!searching) query = "" }) {
-                        Icon(if (searching) Icons.Filled.Close else Icons.Filled.Search, null, tint = Color.White)
+                        Icon(if (searching) Icons.Outlined.Close else Icons.Outlined.Search, null, tint = Color.White)
                     }
                 }
             )
@@ -120,9 +120,9 @@ fun ChatListScreen(nav: Nav) {
                     val unread = store.unread[p.id] ?: 0
                     val isTyping = (store.typing[p.id] ?: 0L) > now - 5000
                     Row(
-                        Modifier.fillMaxWidth()
+                        Modifier.roundedRow()
                             .combinedClickable(onClick = { nav.go(Screen.Chat(p.id)) }, onLongClick = { toDelete = p })
-                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                            .padding(horizontal = 8.dp, vertical = 7.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Avatar(p.name, p.id, 54.dp, p.online)
@@ -147,14 +147,13 @@ fun ChatListScreen(nav: Nav) {
                             }
                         }
                     }
-                    HorizontalDivider(Modifier.padding(start = 76.dp), thickness = 0.5.dp, color = Color(t.secondary).copy(alpha = 0.2f))
                 }
                 if (foundMessages.isNotEmpty()) {
                     item { SectionHeader(s["messages_found"]) }
                     items(foundMessages, key = { "m_" + it.id }) { m ->
                         val p = store.peer(m.peerId)
                         Row(
-                            Modifier.fillMaxWidth().clickable { nav.go(Screen.Chat(m.peerId)) }.padding(horizontal = 16.dp, vertical = 8.dp),
+                            Modifier.roundedRow().clickable { nav.go(Screen.Chat(m.peerId)) }.padding(horizontal = 10.dp, vertical = 7.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Avatar(p?.name ?: "?", m.peerId, 40.dp)
@@ -172,11 +171,11 @@ fun ChatListScreen(nav: Nav) {
         }
         Box(Modifier.align(Alignment.BottomEnd).padding(end = 18.dp, bottom = 18.dp + LocalBottomInset.current - 24.dp)) {
             // Стеклянная кнопка. Размытие фона здесь не включаем: кнопка сама внутри размываемого экрана
-            GlassFab(null, Icons.Filled.Edit) { fabMenu = true }
+            GlassFab(null, Icons.Outlined.Edit) { fabMenu = true }
             DropdownMenu(expanded = fabMenu, onDismissRequest = { fabMenu = false }) {
-                DropdownMenuItem(text = { Text(s["new_chat"]) }, leadingIcon = { Icon(Icons.Filled.Person, null) },
+                DropdownMenuItem(text = { Text(s["new_chat"]) }, leadingIcon = { Icon(Icons.Outlined.Person, null) },
                     onClick = { fabMenu = false; nav.go(Screen.NewChat) })
-                DropdownMenuItem(text = { Text(s["new_group"]) }, leadingIcon = { Icon(Icons.Filled.Group, null) },
+                DropdownMenuItem(text = { Text(s["new_group"]) }, leadingIcon = { Icon(Icons.Outlined.Group, null) },
                     onClick = { fabMenu = false; nav.go(Screen.NewGroup) })
             }
         }

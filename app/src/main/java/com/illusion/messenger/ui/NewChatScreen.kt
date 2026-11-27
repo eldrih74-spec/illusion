@@ -14,7 +14,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -114,7 +114,7 @@ fun NewChatScreen(nav: Nav) {
                             Text("$a:${P2PNode.PORT}", fontFamily = FontFamily.Monospace, fontSize = 17.sp,
                                 color = Color(t.text), modifier = Modifier.weight(1f))
                             IconButton(onClick = { copyToClipboard(ctx, a); toast(ctx, s["copied"]) }) {
-                                Icon(Icons.Filled.ContentCopy, null, tint = Color(t.secondary))
+                                Icon(Icons.Outlined.ContentCopy, null, tint = Color(t.secondary))
                             }
                         }
                     }
@@ -125,7 +125,7 @@ fun NewChatScreen(nav: Nav) {
                         Text(app.store.myId, fontFamily = FontFamily.Monospace, fontSize = 13.sp,
                             color = Color(t.text), modifier = Modifier.weight(1f))
                         IconButton(onClick = { copyToClipboard(ctx, app.store.myId); toast(ctx, s["copied"]) }) {
-                            Icon(Icons.Filled.ContentCopy, null, tint = Color(t.secondary))
+                            Icon(Icons.Outlined.ContentCopy, null, tint = Color(t.secondary))
                         }
                     }
                     Text(

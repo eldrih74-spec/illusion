@@ -26,10 +26,14 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AccountCircle
-import androidx.compose.material.icons.filled.ChatBubble
-import androidx.compose.material.icons.filled.Contacts
-import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.outlined.AccountCircle
+import androidx.compose.material.icons.outlined.ChatBubbleOutline
+import androidx.compose.material.icons.outlined.People
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.rounded.AccountCircle
+import androidx.compose.material.icons.rounded.ChatBubble
+import androidx.compose.material.icons.rounded.People
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -152,50 +156,50 @@ fun GlassSurface(
 
 // ============================== Нижняя панель ==============================
 
-enum class Tab(val screen: Screen, val icon: ImageVector, val key: String) {
-    CHATS(Screen.Chats, Icons.Filled.ChatBubble, "tab_chats"),
-    CONTACTS(Screen.Contacts, Icons.Filled.Contacts, "tab_contacts"),
-    SETTINGS(Screen.Settings, Icons.Filled.Settings, "tab_settings"),
-    PROFILE(Screen.Profile, Icons.Filled.AccountCircle, "tab_profile");
+/** У вкладки две иконки: контурная (не выбрана) и залитая (выбрана) — как в Telegram. */
+enum class Tab(val screen: Screen, val iconOff: ImageVector, val iconOn: ImageVector, val key: String) {
+    CHATS(Screen.Chats, Icons.Outlined.ChatBubbleOutline, Icons.Rounded.ChatBubble, "tab_chats"),
+    CONTACTS(Screen.Contacts, Icons.Outlined.People, Icons.Rounded.People, "tab_contacts"),
+    SETTINGS(Screen.Settings, Icons.Outlined.Settings, Icons.Rounded.Settings, "tab_settings"),
+    PROFILE(Screen.Profile, Icons.Outlined.AccountCircle, Icons.Rounded.AccountCircle, "tab_profile");
 
     companion object {
         fun of(s: Screen): Tab? = entries.firstOrNull { it.screen == s }
     }
 }
 
-const val BOTTOM_BAR_HEIGHT = 64
+const val BOTTOM_BAR_HEIGHT = 58
 
+/** Компактная плавающая «пилюля» по центру, ширина — по содержимому, а не на весь экран. */
 @Composable
 fun GlassBottomBar(state: GlassState, current: Tab, unread: Int, modifier: Modifier = Modifier, onSelect: (Tab) -> Unit) {
     val t = LocalAppTheme.current
     val s = LocalStrings.current
     val accent = Color(t.accent)
     val pill = RoundedCornerShape(50)
-    GlassSurface(
-        state, pill,
-        modifier.navigationBarsPadding().padding(horizontal = 18.dp, vertical = 10.dp).fillMaxWidth().height(BOTTOM_BAR_HEIGHT.dp)
-    ) {
-        Row(Modifier.fillMaxWidth().fillMaxHeight().padding(5.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
+    GlassSurface(state, pill, modifier.navigationBarsPadding().padding(bottom = 12.dp).height(BOTTOM_BAR_HEIGHT.dp)) {
+        Row(Modifier.fillMaxHeight().padding(5.dp), horizontalArrangement = Arrangement.spacedBy(2.dp),
+            verticalAlignment = Alignment.CenterVertically) {
             Tab.entries.forEach { tab ->
                 val sel = tab == current
-                val bg by animateColorAsState(if (sel) accent.copy(alpha = if (t.dark) 0.28f else 0.16f) else Color.Transparent, label = "tabbg")
+                val bg by animateColorAsState(if (sel) accent.copy(alpha = if (t.dark) 0.26f else 0.14f) else Color.Transparent, label = "tabbg")
                 val fg by animateColorAsState(if (sel) accent else Color(t.secondary), label = "tabfg")
-                val scale by animateFloatAsState(if (sel) 1.08f else 1f, spring(dampingRatio = Spring.DampingRatioMediumBouncy), label = "tabsc")
+                val scale by animateFloatAsState(if (sel) 1.06f else 1f, spring(dampingRatio = Spring.DampingRatioMediumBouncy), label = "tabsc")
                 Box(
-                    Modifier.weight(1f).fillMaxHeight().clip(pill).background(bg)
+                    Modifier.width(64.dp).fillMaxHeight().clip(pill).background(bg)
                         .clickable(remember { MutableInteractionSource() }, indication = null) { onSelect(tab) },
                     contentAlignment = Alignment.Center
                 ) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally,
                         modifier = Modifier.graphicsLayer { scaleX = scale; scaleY = scale }) {
                         Box {
-                            Icon(tab.icon, null, tint = fg, modifier = Modifier.size(24.dp))
+                            Icon(if (sel) tab.iconOn else tab.iconOff, null, tint = fg, modifier = Modifier.size(22.dp))
                             if (tab == Tab.CHATS && unread > 0) Box(
-                                Modifier.align(Alignment.TopEnd).offset(x = 10.dp, y = (-4).dp).clip(CircleShape)
-                                    .background(Color(0xFFE53935)).padding(horizontal = 5.dp, vertical = 1.dp)
-                            ) { Text(if (unread > 99) "99+" else "$unread", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold) }
+                                Modifier.align(Alignment.TopEnd).offset(x = 9.dp, y = (-4).dp).clip(CircleShape)
+                                    .background(Color(0xFFE53935)).padding(horizontal = 4.dp)
+                            ) { Text(if (unread > 99) "99+" else "$unread", color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold) }
                         }
-                        Text(s[tab.key], color = fg, fontSize = 11.sp, fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Normal, maxLines = 1)
+                        Text(s[tab.key], color = fg, fontSize = 10.sp, fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Medium, maxLines = 1)
                     }
                 }
             }

@@ -12,10 +12,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ExitToApp
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.PersonAdd
-import androidx.compose.material.icons.filled.PersonRemove
+import androidx.compose.material.icons.automirrored.outlined.ExitToApp
+import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.PersonAdd
+import androidx.compose.material.icons.outlined.PersonRemove
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Icon
@@ -81,7 +81,7 @@ fun NewGroupScreen(nav: Nav) {
                     selected.isEmpty() -> toast(ctx, s["pick_members"])
                     else -> nav.replace(Screen.Chat(app.node.createGroup(name.trim(), selected.toList())))
                 }
-            }) { Icon(Icons.Filled.Check, null, tint = Color.White) }
+            }) { Icon(Icons.Outlined.Check, null, tint = Color.White) }
         })
         LazyColumn(Modifier.fillMaxSize()) {
             item {
@@ -122,11 +122,11 @@ fun GroupInfoScreen(nav: Nav, gid: String) {
                     OutlinedTextField(name, { name = it.take(40) }, label = { Text(s["group_name"]) }, singleLine = true,
                         modifier = Modifier.weight(1f), enabled = !g.left)
                     if (!g.left && name.isNotBlank() && name != g.name)
-                        IconButton(onClick = { node.renameGroup(gid, name.trim()) }) { Icon(Icons.Filled.Check, null, tint = Color(t.accent)) }
+                        IconButton(onClick = { node.renameGroup(gid, name.trim()) }) { Icon(Icons.Outlined.Check, null, tint = Color(t.accent)) }
                 }
                 if (g.left) Text(s["group_left"], color = Color(0xFFE53935), modifier = Modifier.padding(horizontal = 16.dp))
                 SectionHeader(s["members"])
-                if (!g.left) SettingsItem(Icons.Filled.PersonAdd, s["add_members"]) { adding = true }
+                if (!g.left) SettingsItem(Icons.Outlined.PersonAdd, s["add_members"]) { adding = true }
             }
             items(g.members, key = { it }) { id ->
                 val me = id == store.myId
@@ -149,13 +149,13 @@ fun GroupInfoScreen(nav: Nav, gid: String) {
                         }, color = Color(t.secondary), fontSize = 13.sp)
                     }
                     if (isOwner && !me && !g.left) IconButton(onClick = { node.removeMember(gid, id) }) {
-                        Icon(Icons.Filled.PersonRemove, null, tint = Color(t.secondary))
+                        Icon(Icons.Outlined.PersonRemove, null, tint = Color(t.secondary))
                     }
                 }
             }
             item {
                 Spacer(Modifier.heightIn(min = 12.dp))
-                if (!g.left) SettingsItem(Icons.AutoMirrored.Filled.ExitToApp, s["leave_group"]) { confirmLeave = true }
+                if (!g.left) SettingsItem(Icons.AutoMirrored.Outlined.ExitToApp, s["leave_group"]) { confirmLeave = true }
             }
         }
     }

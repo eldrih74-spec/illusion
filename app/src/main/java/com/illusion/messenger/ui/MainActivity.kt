@@ -138,7 +138,8 @@ class MainActivity : ComponentActivity() {
                         Box(Modifier.fillMaxSize()) {
                         CompositionLocalProvider(LocalBottomInset provides if (showBar) (BOTTOM_BAR_HEIGHT + 40).dp else 0.dp) {
                         Surface(Modifier.fillMaxSize().glassSource(glass), color = Color(theme.background)) {
-                            when (val sc = nav.top) {
+                          SwipeNavHost(nav) { sc ->
+                            when (sc) {
                                 Screen.Chats -> ChatListScreen(nav)
                                 Screen.Contacts -> ContactsScreen(nav)
                                 Screen.Profile -> ProfileScreen(nav)
@@ -155,6 +156,7 @@ class MainActivity : ComponentActivity() {
                                 Screen.NewGroup -> NewGroupScreen(nav)
                                 is Screen.GroupInfo -> key(sc.id) { GroupInfoScreen(nav, sc.id) }
                             }
+                          }
                         }
                         }
                         if (showBar) {

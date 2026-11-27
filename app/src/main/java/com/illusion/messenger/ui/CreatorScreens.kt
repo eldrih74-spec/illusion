@@ -35,13 +35,13 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Undo
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Gif
-import androidx.compose.material.icons.filled.Image
-import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.automirrored.outlined.Undo
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Gif
+import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -185,7 +185,7 @@ fun CreatorScreen(nav: Nav, sticker: Boolean, packId: String?) {
 
     Column(Modifier.fillMaxSize()) {
         TgTopBar(if (sticker) s["new_sticker"] else s["new_emoji"], onBack = { nav.back() }, actions = {
-            IconButton(onClick = { save() }) { Icon(Icons.Filled.Check, null, tint = Color.White) }
+            IconButton(onClick = { save() }) { Icon(Icons.Outlined.Check, null, tint = Color.White) }
         })
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
             Box(
@@ -214,12 +214,12 @@ fun CreatorScreen(nav: Nav, sticker: Boolean, packId: String?) {
             Spacer(Modifier.height(12.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onClick = { picker.launch("image/*") }) {
-                    Icon(Icons.Filled.Image, null); Spacer(Modifier.width(4.dp)); Text(s["from_gallery"])
+                    Icon(Icons.Outlined.Image, null); Spacer(Modifier.width(4.dp)); Text(s["from_gallery"])
                 }
                 IconButton(onClick = { if (strokes.isNotEmpty()) strokes.removeAt(strokes.lastIndex) }) {
-                    Icon(Icons.AutoMirrored.Filled.Undo, s["undo"], tint = Color(t.text))
+                    Icon(Icons.AutoMirrored.Outlined.Undo, s["undo"], tint = Color(t.text))
                 }
-                IconButton(onClick = { strokes.clear(); base = null }) { Icon(Icons.Filled.Delete, s["clear"], tint = Color(t.text)) }
+                IconButton(onClick = { strokes.clear(); base = null }) { Icon(Icons.Outlined.Delete, s["clear"], tint = Color(t.text)) }
             }
             Spacer(Modifier.height(8.dp))
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -232,7 +232,7 @@ fun CreatorScreen(nav: Nav, sticker: Boolean, packId: String?) {
                 }
                 item {
                     Box(Modifier.size(34.dp).clip(CircleShape).background(Color(t.bubbleIn)).clickable { customColor = true },
-                        contentAlignment = Alignment.Center) { Icon(Icons.Filled.Palette, null, tint = Color(t.accent)) }
+                        contentAlignment = Alignment.Center) { Icon(Icons.Outlined.Palette, null, tint = Color(t.accent)) }
                 }
             }
             Spacer(Modifier.height(8.dp))
@@ -270,7 +270,7 @@ fun EmojiManagerScreen(nav: Nav) {
     val t = LocalAppTheme.current
     Column(Modifier.fillMaxSize()) {
         TgTopBar(s["my_emoji"], onBack = { nav.back() }, actions = {
-            IconButton(onClick = { nav.go(Screen.Creator(sticker = false, packId = null)) }) { Icon(Icons.Filled.Add, null, tint = Color.White) }
+            IconButton(onClick = { nav.go(Screen.Creator(sticker = false, packId = null)) }) { Icon(Icons.Outlined.Add, null, tint = Color.White) }
         })
         if (store.emojis.isEmpty()) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Text(s["no_emoji"], color = Color(t.secondary))
@@ -280,7 +280,7 @@ fun EmojiManagerScreen(nav: Nav) {
                 Column(Modifier.padding(6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     if (img != null) Image(img, e.code, Modifier.size(56.dp))
                     Text(":${e.code}:", fontSize = 11.sp, color = Color(t.text), maxLines = 1)
-                    IconButton(onClick = { store.removeEmoji(e.code) }) { Icon(Icons.Filled.Delete, null, tint = Color(t.secondary)) }
+                    IconButton(onClick = { store.removeEmoji(e.code) }) { Icon(Icons.Outlined.Delete, null, tint = Color(t.secondary)) }
                 }
             }
         }
@@ -315,7 +315,7 @@ fun StickerManagerScreen(nav: Nav) {
 
     Column(Modifier.fillMaxSize()) {
         TgTopBar(s["stickers"], onBack = { nav.back() }, actions = {
-            IconButton(onClick = { newPack = true }) { Icon(Icons.Filled.Add, null, tint = Color.White) }
+            IconButton(onClick = { newPack = true }) { Icon(Icons.Outlined.Add, null, tint = Color.White) }
         })
         if (store.packs.isEmpty()) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             TextButton(onClick = { newPack = true }) { Text("+ " + s["new_pack"]) }
@@ -324,9 +324,9 @@ fun StickerManagerScreen(nav: Nav) {
                 Column(Modifier.fillMaxWidth().padding(12.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(p.name, fontWeight = FontWeight.SemiBold, fontSize = 17.sp, color = Color(t.text), modifier = Modifier.weight(1f))
-                        IconButton(onClick = { gifTarget = p.id; gifPicker.launch("image/*") }) { Icon(Icons.Filled.Gif, s["import_animated"], tint = Color(t.accent)) }
-                        IconButton(onClick = { nav.go(Screen.Creator(sticker = true, packId = p.id)) }) { Icon(Icons.Filled.Add, null, tint = Color(t.accent)) }
-                        IconButton(onClick = { packToDelete = p.id }) { Icon(Icons.Filled.Delete, null, tint = Color(t.secondary)) }
+                        IconButton(onClick = { gifTarget = p.id; gifPicker.launch("image/*") }) { Icon(Icons.Outlined.Gif, s["import_animated"], tint = Color(t.accent)) }
+                        IconButton(onClick = { nav.go(Screen.Creator(sticker = true, packId = p.id)) }) { Icon(Icons.Outlined.Add, null, tint = Color(t.accent)) }
+                        IconButton(onClick = { packToDelete = p.id }) { Icon(Icons.Outlined.Delete, null, tint = Color(t.secondary)) }
                     }
                     p.stickers.chunked(4).forEach { row ->
                         Row(Modifier.fillMaxWidth()) {

@@ -1,5 +1,8 @@
 package com.illusion.messenger.theme
 
+import androidx.compose.material3.Shapes
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.unit.dp
 import android.content.Context
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
@@ -149,6 +152,16 @@ fun IllusionMaterialTheme(t: IllusionTheme, content: @Composable () -> Unit) {
         surfaceContainerHigh = Color(t.background), surfaceContainerHighest = Color(t.bubbleIn)
     )
     CompositionLocalProvider(LocalAppTheme provides t) {
-        MaterialTheme(colorScheme = scheme, content = content)
+        MaterialTheme(
+            colorScheme = scheme,
+            shapes = Shapes(
+                extraSmall = RoundedCornerShape(14.dp),   // поля ввода, выпадающие меню
+                small = RoundedCornerShape(16.dp),
+                medium = RoundedCornerShape(20.dp),
+                large = RoundedCornerShape(24.dp),
+                extraLarge = RoundedCornerShape(28.dp)    // диалоги
+            ),
+            content = content
+        )
     }
 }

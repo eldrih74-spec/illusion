@@ -45,27 +45,27 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.InlineTextContent
 import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
-import androidx.compose.material.icons.automirrored.filled.Reply
-import androidx.compose.material.icons.automirrored.filled.Send
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Call
-import androidx.compose.material.icons.filled.Group
-import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.AttachFile
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.EmojiEmotions
-import androidx.compose.material.icons.filled.Keyboard
-import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.Mic
-import androidx.compose.material.icons.filled.Pause
-import androidx.compose.material.icons.filled.Photo
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Timer
-import androidx.compose.material.icons.filled.Videocam
-import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material.icons.automirrored.outlined.InsertDriveFile
+import androidx.compose.material.icons.automirrored.outlined.Reply
+import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.rounded.Call
+import androidx.compose.material.icons.outlined.Group
+import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.AttachFile
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.EmojiEmotions
+import androidx.compose.material.icons.outlined.Keyboard
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.Mic
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.outlined.Photo
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Timer
+import androidx.compose.material.icons.outlined.Videocam
+import androidx.compose.material.icons.outlined.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -330,24 +330,24 @@ fun ChatScreen(nav: Nav, peerId: String) {
                 },
                 actions = {
                     if (searchMode) IconButton(onClick = { searchMode = false; query = "" }) {
-                        Icon(Icons.Filled.Close, null, tint = Color.White)
+                        Icon(Icons.Outlined.Close, null, tint = Color.White)
                     }
                     if (keyWarning != null) IconButton(onClick = { showInfo = true }) {
-                        Icon(Icons.Filled.Warning, null, tint = Color(0xFFFFC107))
+                        Icon(Icons.Outlined.Warning, null, tint = Color(0xFFFFC107))
                     }
-                    if (!isGroup) IconButton(onClick = { call(false) }) { Icon(Icons.Filled.Call, s["audio_call"], tint = Color.White) }
+                    if (!isGroup) IconButton(onClick = { call(false) }) { Icon(Icons.Rounded.Call, s["audio_call"], tint = Color.White) }
                     Box {
-                        IconButton(onClick = { chatMenu = true }) { Icon(Icons.Filled.MoreVert, null, tint = Color.White) }
+                        IconButton(onClick = { chatMenu = true }) { Icon(Icons.Outlined.MoreVert, null, tint = Color.White) }
                         DropdownMenu(expanded = chatMenu, onDismissRequest = { chatMenu = false }) {
-                            if (!isGroup) DropdownMenuItem(text = { Text(s["video_call"]) }, leadingIcon = { Icon(Icons.Filled.Videocam, null) },
+                            if (!isGroup) DropdownMenuItem(text = { Text(s["video_call"]) }, leadingIcon = { Icon(Icons.Outlined.Videocam, null) },
                                 onClick = { chatMenu = false; call(true) })
-                            DropdownMenuItem(text = { Text(s["search_in_chat"]) }, leadingIcon = { Icon(Icons.Filled.Search, null) },
+                            DropdownMenuItem(text = { Text(s["search_in_chat"]) }, leadingIcon = { Icon(Icons.Outlined.Search, null) },
                                 onClick = { chatMenu = false; searchMode = true; query = "" })
-                            DropdownMenuItem(text = { Text(s["disappearing"]) }, leadingIcon = { Icon(Icons.Filled.Timer, null) },
+                            DropdownMenuItem(text = { Text(s["disappearing"]) }, leadingIcon = { Icon(Icons.Outlined.Timer, null) },
                                 onClick = { chatMenu = false; showTimer = true })
-                            if (isGroup) DropdownMenuItem(text = { Text(s["group_info"]) }, leadingIcon = { Icon(Icons.Filled.Group, null) },
+                            if (isGroup) DropdownMenuItem(text = { Text(s["group_info"]) }, leadingIcon = { Icon(Icons.Outlined.Group, null) },
                                 onClick = { chatMenu = false; nav.go(Screen.GroupInfo(peerId)) })
-                            else DropdownMenuItem(text = { Text(s["safety_code"]) }, leadingIcon = { Icon(Icons.Filled.Lock, null) },
+                            else DropdownMenuItem(text = { Text(s["safety_code"]) }, leadingIcon = { Icon(Icons.Outlined.Lock, null) },
                                 onClick = { chatMenu = false; showInfo = true })
                         }
                     }
@@ -381,7 +381,7 @@ fun ChatScreen(nav: Nav, peerId: String) {
             val bar = editing ?: replyTo
             if (bar != null) Surface(color = Color(t.background)) {
                 Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(if (editing != null) Icons.Filled.Edit else Icons.AutoMirrored.Filled.Reply, null, tint = Color(t.accent))
+                    Icon(if (editing != null) Icons.Outlined.Edit else Icons.AutoMirrored.Outlined.Reply, null, tint = Color(t.accent))
                     Spacer(Modifier.width(10.dp))
                     Box(Modifier.width(2.dp).height(34.dp).background(Color(t.accent)))
                     Spacer(Modifier.width(8.dp))
@@ -393,7 +393,7 @@ fun ChatScreen(nav: Nav, peerId: String) {
                     IconButton(onClick = {
                         if (editing != null) text = TextFieldValue("")
                         editing = null; replyTo = null
-                    }) { Icon(Icons.Filled.Close, null, tint = Color(t.secondary)) }
+                    }) { Icon(Icons.Outlined.Close, null, tint = Color(t.secondary)) }
                 }
             }
 
@@ -409,23 +409,24 @@ fun ChatScreen(nav: Nav, peerId: String) {
                         Text(formatDuration(recElapsed), color = Color(t.text), fontFamily = FontFamily.Monospace)
                         Spacer(Modifier.width(12.dp))
                         Text(s["recording"], color = Color(t.secondary), modifier = Modifier.weight(1f))
-                        IconButton(onClick = { recorder.cancel(); recording = false }) { Icon(Icons.Filled.Close, null, tint = Color(t.secondary)) }
+                        IconButton(onClick = { recorder.cancel(); recording = false }) { Icon(Icons.Outlined.Close, null, tint = Color(t.secondary)) }
                         IconButton(onClick = {
                             val elapsed = recElapsed
                             val f = recorder.stop()
                             recording = false
                             if (f != null) { if (elapsed > 700) sendFile(f, MsgKind.VOICE, "m4a") else f.delete() }
-                        }) { Icon(Icons.AutoMirrored.Filled.Send, null, tint = Color(t.accent)) }
+                        }) { Icon(Icons.AutoMirrored.Rounded.Send, null, tint = Color(t.accent)) }
                     }
                 }
             } else {
-                Surface(color = Color(t.background), shadowElevation = 2.dp) {
-                    Row(Modifier.fillMaxWidth().padding(horizontal = 2.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                Surface(color = Color(t.background), shape = RoundedCornerShape(26.dp), shadowElevation = 3.dp,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) {
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 2.dp, vertical = 0.dp), verticalAlignment = Alignment.CenterVertically) {
                         IconButton(onClick = {
                             panel = !panel
                             if (panel) keyboard?.hide() else keyboard?.show()
                         }) {
-                            Icon(if (panel) Icons.Filled.Keyboard else Icons.Filled.EmojiEmotions, null, tint = Color(t.secondary))
+                            Icon(if (panel) Icons.Outlined.Keyboard else Icons.Outlined.EmojiEmotions, null, tint = Color(t.secondary))
                         }
                         TextField(
                             value = text,
@@ -442,22 +443,22 @@ fun ChatScreen(nav: Nav, peerId: String) {
                         )
                         if (text.text.isBlank() && editing == null) {
                             Box {
-                                IconButton(onClick = { attachMenu = true }) { Icon(Icons.Filled.AttachFile, s["attach"], tint = Color(t.secondary)) }
+                                IconButton(onClick = { attachMenu = true }) { Icon(Icons.Outlined.AttachFile, s["attach"], tint = Color(t.secondary)) }
                                 DropdownMenu(expanded = attachMenu, onDismissRequest = { attachMenu = false }) {
-                                    DropdownMenuItem(text = { Text(s["photo"]) }, leadingIcon = { Icon(Icons.Filled.Photo, null) }, onClick = {
+                                    DropdownMenuItem(text = { Text(s["photo"]) }, leadingIcon = { Icon(Icons.Outlined.Photo, null) }, onClick = {
                                         attachMenu = false
                                         photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                                     })
-                                    DropdownMenuItem(text = { Text(s["file"]) }, leadingIcon = { Icon(Icons.AutoMirrored.Filled.InsertDriveFile, null) }, onClick = {
+                                    DropdownMenuItem(text = { Text(s["file"]) }, leadingIcon = { Icon(Icons.AutoMirrored.Outlined.InsertDriveFile, null) }, onClick = {
                                         attachMenu = false
                                         filePicker.launch("*/*")
                                     })
                                 }
                             }
-                            IconButton(onClick = { recordVideo() }) { Icon(Icons.Filled.Videocam, null, tint = Color(t.secondary)) }
-                            IconButton(onClick = { startRecording() }) { Icon(Icons.Filled.Mic, null, tint = Color(t.secondary)) }
+                            IconButton(onClick = { recordVideo() }) { Icon(Icons.Outlined.Videocam, null, tint = Color(t.secondary)) }
+                            IconButton(onClick = { startRecording() }) { Icon(Icons.Outlined.Mic, null, tint = Color(t.secondary)) }
                         } else {
-                            IconButton(onClick = { sendText() }) { Icon(Icons.AutoMirrored.Filled.Send, null, tint = Color(t.accent)) }
+                            IconButton(onClick = { sendText() }) { Icon(Icons.AutoMirrored.Rounded.Send, null, tint = Color(t.accent)) }
                         }
                     }
                 }
@@ -678,7 +679,7 @@ fun MessageBubble(m: ChatMessage, nameOf: (ChatMessage) -> String, showSender: B
                             else Text("📷", fontSize = 48.sp)
                         }
                         MsgKind.FILE -> Row(Modifier.align(Alignment.Start).widthIn(min = 180.dp), verticalAlignment = Alignment.CenterVertically) {
-                            FileIconBox(Color(t.accent)) { Icon(Icons.AutoMirrored.Filled.InsertDriveFile, null, tint = Color.White) }
+                            FileIconBox(Color(t.accent)) { Icon(Icons.AutoMirrored.Outlined.InsertDriveFile, null, tint = Color.White) }
                             Spacer(Modifier.width(10.dp))
                             Column {
                                 Text(m.fileName ?: "file", color = Color(t.text), fontWeight = FontWeight.SemiBold,
@@ -762,7 +763,7 @@ fun VoiceBubble(file: File) {
         Box(
             Modifier.size(42.dp).clip(CircleShape).background(Color(t.accent)).clickable { AudioPlayer.toggle(file) },
             contentAlignment = Alignment.Center
-        ) { Icon(if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow, null, tint = Color.White) }
+        ) { Icon(if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, null, tint = Color.White) }
         Spacer(Modifier.width(8.dp))
         Column(Modifier.weight(1f)) {
             val active = Color(t.accent)
@@ -818,7 +819,7 @@ fun VideoCircle(file: File) {
         } else {
             if (thumb != null) Image(thumb, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
             Box(Modifier.size(52.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.45f)), contentAlignment = Alignment.Center) {
-                Icon(Icons.Filled.PlayArrow, null, tint = Color.White, modifier = Modifier.size(34.dp))
+                Icon(Icons.Rounded.PlayArrow, null, tint = Color.White, modifier = Modifier.size(34.dp))
             }
         }
     }
@@ -905,5 +906,5 @@ fun AddTile(size: androidx.compose.ui.unit.Dp, onClick: () -> Unit) {
     Box(
         Modifier.size(size).padding(6.dp).clip(RoundedCornerShape(12.dp)).background(Color(t.bubbleIn)).clickable(onClick = onClick),
         contentAlignment = Alignment.Center
-    ) { Icon(Icons.Filled.Add, null, tint = Color(t.accent)) }
+    ) { Icon(Icons.Outlined.Add, null, tint = Color(t.accent)) }
 }

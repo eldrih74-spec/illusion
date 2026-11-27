@@ -22,7 +22,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -71,13 +71,13 @@ fun TgTopBar(
     actions: @Composable RowScope.() -> Unit = {}
 ) {
     val t = LocalAppTheme.current
-    Surface(color = Color(t.primary), shadowElevation = 4.dp) {
+    Surface(color = Color(t.primary), shape = RoundedCornerShape(bottomStart = 22.dp, bottomEnd = 22.dp), shadowElevation = 3.dp) {
         Row(
             Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             if (onBack != null) IconButton(onClick = onBack) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null, tint = Color.White)
+                Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = null, tint = Color.White)
             } else Spacer(Modifier.width(12.dp))
             if (leading != null) { leading(); Spacer(Modifier.width(10.dp)) }
             Column(Modifier.weight(1f)) {
@@ -140,15 +140,29 @@ fun SectionHeader(text: String) {
         modifier = Modifier.padding(start = 16.dp, top = 18.dp, bottom = 6.dp, end = 16.dp))
 }
 
+/** Иконка в скруглённой цветной плашке — как в настройках Telegram. */
+@Composable
+fun IconTile(icon: ImageVector) {
+    val t = LocalAppTheme.current
+    Box(
+        Modifier.size(34.dp).clip(RoundedCornerShape(11.dp))
+            .background(Color(t.accent).copy(alpha = if (t.dark) 0.22f else 0.12f)),
+        contentAlignment = Alignment.Center
+    ) { Icon(icon, contentDescription = null, tint = Color(t.accent), modifier = Modifier.size(20.dp)) }
+}
+
+/** Скруглённая «подложка» строки: нажатие подсвечивает пилюлю, а не прямоугольник во всю ширину. */
+fun Modifier.roundedRow(): Modifier = this.fillMaxWidth().padding(horizontal = 8.dp, vertical = 1.dp).clip(RoundedCornerShape(16.dp))
+
 @Composable
 fun SettingsItem(icon: ImageVector, title: String, subtitle: String? = null, onClick: () -> Unit) {
     val t = LocalAppTheme.current
     Row(
-        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 12.dp),
+        Modifier.roundedRow().clickable(onClick = onClick).padding(horizontal = 10.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Icon(icon, contentDescription = null, tint = Color(t.secondary))
-        Spacer(Modifier.width(24.dp))
+        IconTile(icon)
+        Spacer(Modifier.width(14.dp))
         Column {
             Text(title, color = Color(t.text), fontSize = 16.sp)
             if (subtitle != null) Text(subtitle, color = Color(t.secondary), fontSize = 13.sp)
