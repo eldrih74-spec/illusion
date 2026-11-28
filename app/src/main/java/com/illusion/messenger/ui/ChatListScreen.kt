@@ -128,6 +128,7 @@ fun ChatListScreen(nav: Nav) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text((if (p.isGroup) "👥 " else "") + p.name + if (p.verified) " ✔" else "", fontWeight = FontWeight.SemiBold, fontSize = 16.sp,
                                     color = Color(t.text), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                                NameBadge(p.id, 15.dp)
                                 val muted = Notifier.isMuted(p.id) && now > 0
                                 if (muted) Icon(Ic.NotificationsOff, null, tint = Color(t.secondary), modifier = Modifier.padding(end = 4.dp).size(15.dp))
                                 if (p.disappearSec > 0) Text("⏱ ", fontSize = 12.sp)

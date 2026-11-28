@@ -78,6 +78,8 @@ fun TgTopBar(
     onTitleClick: (() -> Unit)? = null,
     /** Свой подзаголовок вместо текста (например, «записывает голосовое…» с живым значком). */
     subtitleContent: (@Composable () -> Unit)? = null,
+    /** Значок рядом с заголовком (см. NameBadge). */
+    titleBadge: (@Composable () -> Unit)? = null,
     actions: @Composable RowScope.() -> Unit = {}
 ) {
     val t = LocalAppTheme.current
@@ -91,8 +93,11 @@ fun TgTopBar(
             } else Spacer(Modifier.width(12.dp))
             if (leading != null) { leading(); Spacer(Modifier.width(10.dp)) }
             Column(Modifier.weight(1f).then(if (onTitleClick != null) Modifier.clickable(onClick = onTitleClick) else Modifier)) {
-                Text(title, color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.SemiBold,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(title, color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.SemiBold,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    titleBadge?.invoke()
+                }
                 if (subtitleContent != null) subtitleContent()
                 else if (subtitle != null) Text(subtitle, color = Color.White.copy(alpha = 0.7f), fontSize = 13.sp, maxLines = 1)
             }

@@ -72,6 +72,9 @@ val BUILT_IN_THEMES = listOf(
         c(0xFF5B3A8C), c(0xFF2A2038), c(0xFFFFFFFF), c(0xFF9C8FB0), true),
 )
 
+/** Значки для узорчатого фона профиля (тайлинг по шапке). */
+val PROFILE_BG_ICONS = listOf("\u2764\ufe0f", "\u2b50", "\ud83d\udd25", "\ud83c\udf1f", "\ud83d\udc8e", "\ud83c\udf40", "\u2728", "\ud83c\udf19", "\ud83c\udf38", "\ud83d\udc51", "\ud83c\udf0a", "\u26a1")
+
 class ThemeManager(context: Context) {
     private val file = File(context.filesDir, "themes.json")
     private val prefs = context.getSharedPreferences("illusion_theme", Context.MODE_PRIVATE)
@@ -184,7 +187,126 @@ class ThemeManager(context: Context) {
         }
     }
 
-    init { load(); loadLooks() }
+    // ---------- Значок рядом с именем ----------
+    /** Значок рядом с именем: эмодзи ИЛИ своя маленькая картинка. Храним на id — свой профиль (store.myId), собеседник или группа. Видно только у вас в приложении. */
+    data class NameBadge(val emoji: String? = null, val image: String? = null) {
+        val isEmpty get() = emoji == null && image == null
+    }
+    private val badgeDir = File(dir, "badges").apply { mkdirs() }
+    val badges = mutableStateMapOf<String, NameBadge>()
+
+    private fun safeId(id: String) = id.replace(Regex("[^A-Za-z0-9_-]"), "_").take(60)
+
+    fun badgeFor(id: String): NameBadge = badges[id] ?: NameBadge()
+    fun badgeImageFile(id: String): File? = badges[id]?.image?.let { File(badgeDir, it) }?.takeIf { it.exists() }
+
+    fun setBadgeEmoji(id: String, emoji: String) {
+        badges[id]?.image?.let { File(badgeDir, it).delete() }
+        badges[id] = NameBadge(emoji = emoji)
+        persistBadges()
+    }
+
+    fun setBadgeImage(id: String, bytes: ByteArray) {
+        badges[id]?.image?.let { File(badgeDir, it).delete() }
+        val n = "badge_${safeId(id)}_${System.currentTimeMillis()}.png"
+        File(badgeDir, n).writeBytes(bytes)
+        badges[id] = NameBadge(image = n)
+        persistBadges()
+    }
+
+    fun clearBadge(id: String) {
+        badges[id]?.image?.let { File(badgeDir, it).delete() }
+        badges.remove(id)
+        persistBadges()
+    }
+
+    private fun persistBadges() {
+        val o = JSONObject()
+        badges.forEach { (id, b) -> o.put(id, JSONObject().put("emoji", b.emoji ?: "").put("image", b.image ?: "")) }
+        prefs.edit().putString("badges", o.toString()).apply()
+    }
+
+    private fun loadBadges() {
+        runCatching {
+            val o = JSONObject(prefs.getString("badges", null) ?: return)
+            o.keys().forEach { id ->
+                val j = o.getJSONObject(id)
+                val emoji = j.optString("emoji").ifEmpty { null }
+                val image = j.optString("image").ifEmpty { null }?.takeIf { File(badgeDir, it).exists() }
+                if (emoji != null || image != null) badges[id] = NameBadge(emoji, image)
+            }
+        }
+    }
+
+    // ---------- Фон профиля ----------
+    /** Фон шапки профиля вместо сплошного цвета: узор из значка, своя картинка или своё видео (зацикленное, без звука). Видно только у вас в приложении. */
+    data class ProfileBg(val mode: String = "default", val icon: String? = null, val image: String? = null, val video: String? = null) {
+        val isDefault get() = mode == "default"
+    }
+    private val bgDir = File(dir, "profile_bg").apply { mkdirs() }
+    val profileBgs = mutableStateMapOf<String, ProfileBg>()
+
+    fun profileBgFor(id: String): ProfileBg = profileBgs[id] ?: ProfileBg()
+    fun profileBgImageFile(id: String): File? = profileBgs[id]?.image?.let { File(bgDir, it) }?.takeIf { it.exists() }
+    fun profileBgVideoFile(id: String): File? = profileBgs[id]?.video?.let { File(bgDir, it) }?.takeIf { it.exists() }
+
+    private fun clearProfileBgFiles(id: String) {
+        val cur = profileBgs[id] ?: return
+        cur.image?.let { File(bgDir, it).delete() }
+        cur.video?.let { File(bgDir, it).delete() }
+    }
+
+    fun setProfileBgIcon(id: String, icon: String) {
+        clearProfileBgFiles(id)
+        profileBgs[id] = ProfileBg(mode = "icons", icon = icon)
+        persistProfileBgs()
+    }
+
+    fun setProfileBgImage(id: String, bytes: ByteArray) {
+        clearProfileBgFiles(id)
+        val n = "pbgimg_${safeId(id)}_${System.currentTimeMillis()}.jpg"
+        File(bgDir, n).writeBytes(bytes)
+        profileBgs[id] = ProfileBg(mode = "image", image = n)
+        persistProfileBgs()
+    }
+
+    fun setProfileBgVideo(id: String, bytes: ByteArray) {
+        clearProfileBgFiles(id)
+        val n = "pbgvid_${safeId(id)}_${System.currentTimeMillis()}.mp4"
+        File(bgDir, n).writeBytes(bytes)
+        profileBgs[id] = ProfileBg(mode = "video", video = n)
+        persistProfileBgs()
+    }
+
+    fun clearProfileBg(id: String) {
+        clearProfileBgFiles(id)
+        profileBgs.remove(id)
+        persistProfileBgs()
+    }
+
+    private fun persistProfileBgs() {
+        val o = JSONObject()
+        profileBgs.forEach { (id, b) ->
+            o.put(id, JSONObject().put("mode", b.mode).put("icon", b.icon ?: "").put("image", b.image ?: "").put("video", b.video ?: ""))
+        }
+        prefs.edit().putString("profile_bgs", o.toString()).apply()
+    }
+
+    private fun loadProfileBgs() {
+        runCatching {
+            val o = JSONObject(prefs.getString("profile_bgs", null) ?: return)
+            o.keys().forEach { id ->
+                val j = o.getJSONObject(id)
+                val mode = j.optString("mode", "default")
+                val icon = j.optString("icon").ifEmpty { null }
+                val image = j.optString("image").ifEmpty { null }?.takeIf { File(bgDir, it).exists() }
+                val video = j.optString("video").ifEmpty { null }?.takeIf { File(bgDir, it).exists() }
+                if (mode != "default") profileBgs[id] = ProfileBg(mode, icon, image, video)
+            }
+        }
+    }
+
+    init { load(); loadLooks(); loadBadges(); loadProfileBgs() }
 
     fun select(id: String) { currentId = id; prefs.edit().putString("current", id).apply() }
 

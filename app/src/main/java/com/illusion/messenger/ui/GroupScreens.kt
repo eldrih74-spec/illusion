@@ -97,6 +97,8 @@ fun NewGroupScreen(nav: Nav) {
 @Composable
 fun GroupInfoScreen(nav: Nav, gid: String) {
     var showMute by remember { mutableStateOf(false) }
+    var showBadgePicker by remember { mutableStateOf(false) }
+    var showBgPicker by remember { mutableStateOf(false) }
     val app = IllusionApp.instance
     val store = app.store
     val node = app.node
@@ -115,6 +117,7 @@ fun GroupInfoScreen(nav: Nav, gid: String) {
             item {
                 Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                     Avatar(g.name, g.id, 64.dp, fullScreenView = true)
+                    NameBadge(g.id, 18.dp)
                     Spacer(Modifier.width(14.dp))
                     OutlinedTextField(name, { name = it.take(40) }, label = { Text(s["group_name"]) }, singleLine = true,
                         modifier = Modifier.weight(1f), enabled = !g.left)
@@ -124,6 +127,8 @@ fun GroupInfoScreen(nav: Nav, gid: String) {
                 if (g.left) Text(s["group_left"], color = Color(0xFFE53935), modifier = Modifier.padding(horizontal = 16.dp))
                 SectionHeader(s["members"])
                 MuteItem(g.id) { showMute = true }
+                SettingsItem(Ic.EmojiEmotions, s["name_badge"]) { showBadgePicker = true }
+                SettingsItem(Ic.Wallpaper, s["profile_bg"]) { showBgPicker = true }
                 if (!g.left) SettingsItem(Ic.PersonAdd, s["add_members"]) { adding = true }
             }
             items(g.members, key = { it }) { id ->
@@ -187,4 +192,6 @@ fun GroupInfoScreen(nav: Nav, gid: String) {
         )
     }
     if (showMute) MuteDialog(g.id, onDismiss = { showMute = false })
+    if (showBadgePicker) BadgePickerDialog(g.id, onDismiss = { showBadgePicker = false })
+    if (showBgPicker) ProfileBgPickerDialog(g.id, onDismiss = { showBgPicker = false })
 }

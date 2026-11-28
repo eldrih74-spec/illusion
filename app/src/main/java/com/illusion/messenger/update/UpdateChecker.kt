@@ -1,15 +1,20 @@
 package com.illusion.messenger.update
 
+import android.content.Context
+import android.content.Intent
+import androidx.core.content.FileProvider
 import com.illusion.messenger.BuildConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 
 sealed interface UpdateResult {
     data object UpToDate : UpdateResult
-    data class Available(val version: String, val url: String, val notes: String) : UpdateResult
+    /** [apkUrl] — прямая ссылка на .apk в релизе, если она есть; иначе можно только открыть страницу релиза ([url]) в браузере. */
+    data class Available(val version: String, val url: String, val apkUrl: String?, val notes: String) : UpdateResult
     data class Failed(val message: String) : UpdateResult
 }
 
@@ -24,14 +29,15 @@ object UpdateChecker {
             if (c.responseCode != 200) return@withContext UpdateResult.Failed("HTTP ${c.responseCode}")
             val o = JSONObject(c.inputStream.bufferedReader().use { it.readText() })
             val tag = o.getString("tag_name").removePrefix("v")
-            var url = o.optString("html_url")
+            val releaseUrl = o.optString("html_url")
+            var apkUrl: String? = null
             o.optJSONArray("assets")?.let { a ->
                 for (i in 0 until a.length()) {
                     val asset = a.getJSONObject(i)
-                    if (asset.optString("name").endsWith(".apk")) { url = asset.getString("browser_download_url"); break }
+                    if (asset.optString("name").endsWith(".apk")) { apkUrl = asset.getString("browser_download_url"); break }
                 }
             }
-            if (isNewer(tag, BuildConfig.VERSION_NAME)) UpdateResult.Available(tag, url, o.optString("body"))
+            if (isNewer(tag, BuildConfig.VERSION_NAME)) UpdateResult.Available(tag, releaseUrl, apkUrl, o.optString("body"))
             else UpdateResult.UpToDate
         } catch (e: Exception) {
             UpdateResult.Failed(e.message ?: e.javaClass.simpleName)
@@ -47,5 +53,43 @@ object UpdateChecker {
             if (a != b) return a > b
         }
         return false
+    }
+
+    /** Скачивает .apk в кэш приложения, сообщая прогресс 0f..1f. null — ошибка сети или сервера. */
+    suspend fun downloadApk(ctx: Context, url: String, onProgress: (Float) -> Unit): File? = withContext(Dispatchers.IO) {
+        try {
+            val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+                connectTimeout = 10_000; readTimeout = 20_000; instanceFollowRedirects = true
+            }
+            if (conn.responseCode !in 200..299) return@withContext null
+            val total = conn.contentLengthLong
+            val dir = File(ctx.cacheDir, "apk").apply { mkdirs() }
+            dir.listFiles()?.forEach { it.delete() }
+            val out = File(dir, "illusion-update.apk")
+            conn.inputStream.use { inp ->
+                out.outputStream().use { os ->
+                    val buf = ByteArray(32 * 1024)
+                    var read = 0L
+                    while (true) {
+                        val n = inp.read(buf)
+                        if (n < 0) break
+                        os.write(buf, 0, n)
+                        read += n
+                        if (total > 0) onProgress((read.toFloat() / total).coerceIn(0f, 1f))
+                    }
+                }
+            }
+            out
+        } catch (e: Exception) { null }
+    }
+
+    /** Открывает системный установщик для скачанного .apk. */
+    fun install(ctx: Context, file: File) {
+        val uri = FileProvider.getUriForFile(ctx, ctx.packageName + ".files", file)
+        val intent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(uri, "application/vnd.android.package-archive")
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        ctx.startActivity(intent)
     }
 }

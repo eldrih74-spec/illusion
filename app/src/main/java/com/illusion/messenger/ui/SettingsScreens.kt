@@ -85,6 +85,8 @@ fun SettingsScreen(nav: Nav) {
     var name by remember { mutableStateOf(store.myName) }
     var checking by remember { mutableStateOf(false) }
     var update by remember { mutableStateOf<UpdateResult.Available?>(null) }
+    var downloading by remember { mutableStateOf(false) }
+    var downloadProgress by remember { mutableFloatStateOf(0f) }
     var bg by remember { mutableStateOf(IllusionService.enabled(ctx)) }
     var pinDialog by remember { mutableStateOf(false) }
     var backupMode by remember { mutableStateOf<String?>(null) }   // "export" | "import"
@@ -218,14 +220,38 @@ fun SettingsScreen(nav: Nav) {
 
     update?.let { u ->
         AlertDialog(
-            onDismissRequest = { update = null },
+            onDismissRequest = { if (!downloading) update = null },
             title = { Text(s["update_available"] + ": " + u.version) },
-            text = { Text(u.notes.take(800)) },
-            confirmButton = { TextButton(onClick = {
-                ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(u.url)))
-                update = null
-            }) { Text(s["download"]) } },
-            dismissButton = { TextButton(onClick = { update = null }) { Text(s["cancel"]) } }
+            text = {
+                Column {
+                    Text(u.notes.take(800))
+                    if (downloading) {
+                        Spacer(Modifier.height(10.dp))
+                        Text(s["downloading_update"], color = Color(t.secondary), fontSize = 13.sp)
+                        Spacer(Modifier.height(4.dp))
+                        LinearProgressIndicator(progress = { downloadProgress }, modifier = Modifier.fillMaxWidth())
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(enabled = !downloading, onClick = {
+                    if (u.apkUrl != null) {
+                        downloading = true; downloadProgress = 0f
+                        scope.launch {
+                            val file = UpdateChecker.downloadApk(ctx, u.apkUrl) { p -> downloadProgress = p }
+                            downloading = false
+                            if (file != null) { update = null; UpdateChecker.install(ctx, file); toast(ctx, s["install_permission_hint"]) }
+                            else toast(ctx, s["update_download_failed"])
+                        }
+                    } else {
+                        ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(u.url)))
+                        update = null
+                    }
+                }) { Text(if (u.apkUrl != null) s["download_install"] else s["open_release_page"]) }
+            },
+            dismissButton = {
+                TextButton(enabled = !downloading, onClick = { update = null }) { Text(s["cancel"]) }
+            }
         )
     }
 

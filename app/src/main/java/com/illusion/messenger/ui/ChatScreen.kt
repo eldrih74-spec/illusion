@@ -491,6 +491,7 @@ private fun ChatScreenBody(nav: Nav, peerId: String) {
                 }
             ) else TgTopBar(
                 title = peerName + if (peer?.verified == true) " ✔" else "",
+                titleBadge = { NameBadge(peerId, 16.dp) },
                 subtitle = when {
                     isTyping -> activityText(peerId, isGroup, s)
                     isGroup -> s["members_count"] + ": " + (group?.members?.size ?: 0)
@@ -588,12 +589,16 @@ private fun ChatScreenBody(nav: Nav, peerId: String) {
                         verticalAlignment = Alignment.CenterVertically) {
                         SelectCheck(visible = selecting, checked = isSel)
                         Box(Modifier.weight(1f)) {
+                            // У фото, файлов и видео-кружков одно касание уже занято просмотром/проигрыванием — долгое нажатие
+                            // у них открывает стеклянное меню (там и реакции, и «Выбрать»). У остальных типов короткое
+                            // нажатие само открывает меню, поэтому долгое нажатие там удобнее оставить быстрым выбором.
+                            val quickSelect = m.kind !in setOf(MsgKind.PHOTO, MsgKind.FILE, MsgKind.VIDEO)
                             SwipeToReply(enabled = !selecting && m.kind != MsgKind.CALL && group?.left != true,
                                 onReply = { replyTo = m; editing = null; if (!panel) keyboard?.show() }) {
                                 MessageBubble(m, nameOf, showSender = isGroup,
                                     onMenu = { row, bubble -> menuRow = row; menuBubble = bubble; menuFor = m },
                                     onOpenPhoto = { viewer = it },
-                                    onLongPress = { haptic.performHapticFeedback(HapticFeedbackType.LongPress); if (!isSel) selected.add(m.id) })
+                                    onLongPress = if (quickSelect) ({ haptic.performHapticFeedback(HapticFeedbackType.LongPress); if (!isSel) selected.add(m.id) }) else null)
                             }
                             // В режиме выделения любое нажатие по строке — отметить / снять отметку
                             if (selecting) Box(Modifier.matchParentSize().pointerInput(m.id) {
@@ -807,7 +812,7 @@ private fun ChatScreenBody(nav: Nav, peerId: String) {
             GlassMessageMenu(
                 row = menuRow, bubble = menuBubble, origin = boxOrigin, alignEnd = m.outgoing,
                 reactions = QUICK_REACTIONS, myReaction = m.reactions[store.myId],
-                onReact = if (m.kind == MsgKind.CALL) null else { e -> node.react(peerId, m.id, if (m.reactions[store.myId] == e) null else e) },
+                onReact = { e -> node.react(peerId, m.id, if (m.reactions[store.myId] == e) null else e) },
                 groups = groups, onDismiss = { menuFor = null }
             ) {
                 MessageBubble(m, nameOf, showSender = isGroup, onMenu = { _, _ -> menuFor = null }, onOpenPhoto = {})
@@ -969,8 +974,10 @@ fun MessageBubble(m: ChatMessage, nameOf: (ChatMessage) -> String, showSender: B
     // Где на экране строка и сам «пузырь» — по ним стеклянное меню встаёт ровно на место сообщения
     var rowRect by remember { mutableStateOf(Rect.Zero) }
     var bubbleRect by remember { mutableStateOf(Rect.Zero) }
+    val haptic = LocalHapticFeedback.current
     val openMenu: () -> Unit = { onMenu(rowRect, if (bubbleRect == Rect.Zero) rowRect else bubbleRect) }
-    // Одно нажатие — меню. Фото, файл и видео-кружок по нажатию открываются, меню у них — долгим нажатием
+    val openMenuWithHaptic: () -> Unit = { haptic.performHapticFeedback(HapticFeedbackType.LongPress); openMenu() }
+    // Одно нажатие — меню. Фото, файл и видео-кружок по нажатию открываются, меню (и реакции) у них — долгим нажатием
     val click: () -> Unit = when {
         m.kind == MsgKind.PHOTO && file != null -> ({ onOpenPhoto(file) })
         m.kind == MsgKind.FILE && file != null -> ({ showFile = true })
@@ -978,15 +985,16 @@ fun MessageBubble(m: ChatMessage, nameOf: (ChatMessage) -> String, showSender: B
     }
     val mod = Modifier.widthIn(max = 300.dp)
         .onGloballyPositioned { bubbleRect = it.boundsInRoot() }
-        .combinedClickable(onClick = click, onLongClick = onLongPress ?: openMenu)
+        .combinedClickable(onClick = click, onLongClick = onLongPress ?: openMenuWithHaptic)
     val s = LocalStrings.current
 
     if (m.kind == MsgKind.CALL) {
-        Box(Modifier.fillMaxWidth().padding(vertical = 4.dp).onGloballyPositioned { rowRect = it.boundsInRoot() }, contentAlignment = Alignment.Center) {
+        Column(Modifier.fillMaxWidth().padding(vertical = 4.dp).onGloballyPositioned { rowRect = it.boundsInRoot() }, horizontalAlignment = Alignment.CenterHorizontally) {
             Text(IllusionApp.instance.node.callLabel(m, s) + "  " + formatTime(m.ts), color = Color.White, fontSize = 13.sp,
                 modifier = Modifier.onGloballyPositioned { bubbleRect = it.boundsInRoot() }
                     .clip(RoundedCornerShape(12.dp)).background(Color.Black.copy(alpha = 0.35f))
-                    .combinedClickable(onClick = openMenu, onLongClick = openMenu).padding(horizontal = 12.dp, vertical = 4.dp))
+                    .combinedClickable(onClick = openMenu, onLongClick = onLongPress ?: openMenuWithHaptic).padding(horizontal = 12.dp, vertical = 4.dp))
+            Reactions(m)
         }
         return
     }

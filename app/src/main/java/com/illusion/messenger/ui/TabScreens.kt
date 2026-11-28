@@ -129,6 +129,8 @@ fun ProfileScreen(nav: Nav) {
     val scope = rememberCoroutineScope()
     var name by remember { mutableStateOf(store.myName) }
     var avatarMenu by remember { mutableStateOf(false) }
+    var showBadgePicker by remember { mutableStateOf(false) }
+    var showBgPicker by remember { mutableStateOf(false) }
     var avatarBusy by remember { mutableStateOf(false) }
     val hasAvatar = (Avatars.version[store.myId] ?: 0).let { Avatars.has(store.myId) }
 
@@ -168,8 +170,9 @@ fun ProfileScreen(nav: Nav) {
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         // Шапка профиля: большой аватар на фоне основного цвета
-        Box(Modifier.fillMaxWidth().background(Color(t.primary)).padding(top = 28.dp, bottom = 22.dp),
-            contentAlignment = Alignment.Center) {
+        ProfileBackdrop(store.myId, Modifier.fillMaxWidth()) {
+            Box(Modifier.fillMaxWidth().padding(top = 28.dp, bottom = 22.dp),
+                contentAlignment = Alignment.Center) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Box {
                     val myAnim = rememberAnimAvatar(store.myId)
@@ -209,14 +212,22 @@ fun ProfileScreen(nav: Nav) {
                                 avatarMenu = false
                                 Avatars.remove(store.myId); node.broadcastAvatar()
                             })
+                        DropdownMenuItem(text = { Text(s["name_badge"]) }, leadingIcon = { Icon(Ic.EmojiEmotions, null) },
+                            onClick = { avatarMenu = false; showBadgePicker = true })
+                        DropdownMenuItem(text = { Text(s["profile_bg"]) }, leadingIcon = { Icon(Ic.Wallpaper, null) },
+                            onClick = { avatarMenu = false; showBgPicker = true })
                     }
                 }
                 Spacer(Modifier.height(12.dp))
-                Text(store.myName, color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(store.myName, color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
+                    NameBadge(store.myId, 20.dp)
+                }
                 Text(
                     if (node.relay.status == "online") s["relay_online"] else s["tab_profile_local"],
                     color = Color.White.copy(alpha = 0.75f), fontSize = 13.sp
                 )
+            }
             }
         }
 
@@ -297,4 +308,6 @@ fun ProfileScreen(nav: Nav) {
             dismissButton = { TextButton(enabled = !videoBusy, onClick = { videoUri = null }) { Text(s["cancel"]) } }
         )
     }
+    if (showBadgePicker) BadgePickerDialog(store.myId, onDismiss = { showBadgePicker = false })
+    if (showBgPicker) ProfileBgPickerDialog(store.myId, onDismiss = { showBgPicker = false })
 }

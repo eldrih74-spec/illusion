@@ -22,6 +22,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -84,6 +86,9 @@ private fun UserProfileBody(nav: Nav, peerId: String) {
     var showTimer by remember { mutableStateOf(false) }
     var showSound by remember { mutableStateOf(false) }
     var showMute by remember { mutableStateOf(false) }
+    var showHeaderMenu by remember { mutableStateOf(false) }
+    var showBadgePicker by remember { mutableStateOf(false) }
+    var showBgPicker by remember { mutableStateOf(false) }
     var viewer by remember { mutableStateOf<File?>(null) }
     var pendingVideo by remember { mutableStateOf(false) }
 
@@ -103,16 +108,28 @@ private fun UserProfileBody(nav: Nav, peerId: String) {
 
     Column(Modifier.fillMaxSize().background(Color(t.background)).verticalScroll(rememberScrollState())) {
         // ---------- Шапка ----------
-        Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(bottomStart = 28.dp, bottomEnd = 28.dp)).background(Color(t.primary))) {
+        ProfileBackdrop(peerId, Modifier.fillMaxWidth().clip(RoundedCornerShape(bottomStart = 28.dp, bottomEnd = 28.dp))) {
             IconButton(onClick = { nav.back() }, modifier = Modifier.padding(4.dp)) {
                 Icon(Ic.ArrowBack, null, tint = Color.White)
+            }
+            Box(Modifier.align(Alignment.TopEnd)) {
+                IconButton(onClick = { showHeaderMenu = true }, modifier = Modifier.padding(4.dp)) {
+                    Icon(Ic.MoreVert, null, tint = Color.White)
+                }
+                DropdownMenu(expanded = showHeaderMenu, onDismissRequest = { showHeaderMenu = false }) {
+                    DropdownMenuItem(text = { Text(s["name_badge"]) }, onClick = { showHeaderMenu = false; showBadgePicker = true })
+                    DropdownMenuItem(text = { Text(s["profile_bg"]) }, onClick = { showHeaderMenu = false; showBgPicker = true })
+                }
             }
             Column(Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 20.dp),
                 horizontalAlignment = Alignment.CenterHorizontally) {
                 Avatar(name, peerId, 112.dp, online, fullScreenView = true)
                 Spacer(Modifier.height(12.dp))
-                Text(name + if (peer?.verified == true) " ✔" else "", color = Color.White, fontSize = 23.sp, fontWeight = FontWeight.SemiBold,
-                    textAlign = TextAlign.Center, modifier = Modifier.padding(horizontal = 24.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(name + if (peer?.verified == true) " ✔" else "", color = Color.White, fontSize = 23.sp, fontWeight = FontWeight.SemiBold,
+                        textAlign = TextAlign.Center, modifier = Modifier.padding(horizontal = 24.dp))
+                    NameBadge(peerId, 20.dp)
+                }
                 if (typing) ActivityLine(peerId, false, s, Color.White.copy(alpha = 0.95f), 14.sp)
                 else Text(if (online) s["online"] else s["offline"],
                     color = Color.White.copy(alpha = if (online) 0.95f else 0.7f), fontSize = 14.sp)
@@ -206,6 +223,8 @@ private fun UserProfileBody(nav: Nav, peerId: String) {
     viewer?.let { f -> PhotoViewer(f) { viewer = null } }
     if (showSound) ChatSoundDialog(peerId, onDismiss = { showSound = false })
     if (showMute) MuteDialog(peerId, onDismiss = { showMute = false })
+    if (showBadgePicker) BadgePickerDialog(peerId, onDismiss = { showBadgePicker = false })
+    if (showBgPicker) ProfileBgPickerDialog(peerId, onDismiss = { showBgPicker = false })
     if (showTimer) AlertDialog(
         onDismissRequest = { showTimer = false },
         confirmButton = { TextButton(onClick = { showTimer = false }) { Text(s["ok"]) } },

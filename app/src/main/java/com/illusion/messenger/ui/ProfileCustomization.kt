@@ -1,0 +1,303 @@
+package com.illusion.messenger.ui
+
+import android.graphics.SurfaceTexture
+import android.media.MediaPlayer
+import android.net.Uri
+import android.view.TextureView
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items as gridItems
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import android.graphics.BitmapFactory
+import com.illusion.messenger.IllusionApp
+import com.illusion.messenger.i18n.LocalStrings
+import com.illusion.messenger.media.Images
+import com.illusion.messenger.theme.LocalAppTheme
+import com.illusion.messenger.theme.PROFILE_BG_ICONS
+import com.illusion.messenger.theme.ThemeManager
+import com.illusion.messenger.ui.icons.Ic
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+
+/** Значок рядом с именем (эмодзи или своя маленькая картинка). Видно только у вас в приложении. */
+@Composable
+fun NameBadge(id: String, size: Dp = 18.dp) {
+    val themes = IllusionApp.instance.themes
+    val badge = themes.badgeFor(id)
+    if (badge.isEmpty) return
+    Spacer(Modifier.width(4.dp))
+    if (badge.image != null) {
+        val file = themes.badgeImageFile(id)
+        val img = remember(file) { file?.let { f -> BitmapFactory.decodeFile(f.absolutePath)?.asImageBitmap() } }
+        if (img != null) Image(img, null, contentScale = ContentScale.Crop, modifier = Modifier.size(size).clip(CircleShape))
+    } else if (badge.emoji != null) {
+        Text(badge.emoji, fontSize = (size.value * 0.82f).sp)
+    }
+}
+
+/** Диалог выбора значка: эмодзи из стандартного набора, своя картинка или «без значка». */
+@Composable
+fun BadgePickerDialog(id: String, onDismiss: () -> Unit) {
+    val themes = IllusionApp.instance.themes
+    val ctx = LocalContext.current
+    val s = LocalStrings.current
+    val t = LocalAppTheme.current
+    val scope = rememberCoroutineScope()
+    var pickingEmoji by remember { mutableStateOf(false) }
+
+    val pickImage = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri: Uri? ->
+        if (uri != null) scope.launch {
+            val b = withContext(Dispatchers.IO) { Images.compressPhoto(ctx, uri, 256) }
+            if (b != null) { themes.setBadgeImage(id, b); onDismiss() } else toast(ctx, s["photo_failed"])
+        }
+    }
+
+    if (pickingEmoji) {
+        EmojiGridDialog(onDismiss = { pickingEmoji = false }) { emoji ->
+            themes.setBadgeEmoji(id, emoji); pickingEmoji = false; onDismiss()
+        }
+        return
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(s["name_badge"]) },
+        text = {
+            Column {
+                Text(s["badge_hint"], color = Color(t.secondary), fontSize = 12.sp, modifier = Modifier.padding(bottom = 10.dp))
+                PickerRow(Ic.EmojiEmotions, s["badge_emoji"]) { pickingEmoji = true }
+                PickerRow(Ic.Photo, s["badge_own_image"]) { pickImage.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
+                if (!themes.badgeFor(id).isEmpty) PickerRow(Ic.Close, s["badge_none"]) { themes.clearBadge(id); onDismiss() }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text(s["close"]) } }
+    )
+}
+
+@Composable
+private fun PickerRow(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, onClick: () -> Unit) {
+    val t = LocalAppTheme.current
+    Row(
+        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(icon, null, tint = Color(t.accent))
+        Spacer(Modifier.width(14.dp))
+        Text(label, color = Color(t.text))
+    }
+}
+
+/** Простая сетка стандартных эмодзи для выбора значка. */
+@Composable
+private fun EmojiGridDialog(onDismiss: () -> Unit, onPick: (String) -> Unit) {
+    val s = LocalStrings.current
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(s["badge_pick_emoji"]) },
+        text = {
+            LazyVerticalGrid(GridCells.Adaptive(44.dp), Modifier.height(320.dp)) {
+                gridItems(STANDARD_EMOJI) { e ->
+                    Box(
+                        Modifier.size(44.dp).clip(RoundedCornerShape(12.dp)).clickable { onPick(e) },
+                        contentAlignment = Alignment.Center
+                    ) { Text(e, fontSize = 24.sp) }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text(s["close"]) } }
+    )
+}
+
+/** Фон шапки профиля: сплошной цвет темы, узор из значка, своя картинка или своё зацикленное видео (без звука). */
+@Composable
+fun ProfileBackdrop(id: String, modifier: Modifier = Modifier, content: @Composable BoxScope.() -> Unit) {
+    val themes = IllusionApp.instance.themes
+    val t = LocalAppTheme.current
+    val bg = themes.profileBgFor(id)
+    Box(modifier.background(Color(t.primary))) {
+        when (bg.mode) {
+            "icons" -> if (bg.icon != null) IconPatternBg(bg.icon)
+            "image" -> {
+                val file = themes.profileBgImageFile(id)
+                val img = remember(file) { file?.let { f -> BitmapFactory.decodeFile(f.absolutePath)?.asImageBitmap() } }
+                if (img != null) Image(img, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+            }
+            "video" -> {
+                val file = themes.profileBgVideoFile(id)
+                if (file != null) LoopingVideoBg(file)
+            }
+        }
+        content()
+    }
+}
+
+/** Узор: выбранный значок повторяется по шапке полупрозрачной сеткой. */
+@Composable
+private fun IconPatternBg(icon: String) {
+    Box(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize()) {
+            repeat(4) { row ->
+                Row(Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.SpaceEvenly) {
+                    repeat(6) { col ->
+                        Text(icon, fontSize = 20.sp, color = Color.White.copy(alpha = 0.18f),
+                            modifier = Modifier.padding(top = if ((row + col) % 2 == 0) 0.dp else 10.dp))
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Зацикленное фоновое видео без звука — как видео-обои профиля. */
+@Composable
+private fun LoopingVideoBg(file: File) {
+    val player = remember { MediaPlayer() }
+    DisposableEffect(player) { onDispose { runCatching { player.release() } } }
+    androidx.compose.ui.viewinterop.AndroidView(modifier = Modifier.fillMaxSize(), factory = { c ->
+        TextureView(c).apply {
+            val view = this
+            surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+                override fun onSurfaceTextureAvailable(st: SurfaceTexture, w: Int, h: Int) {
+                    try {
+                        player.setDataSource(file.absolutePath)
+                        player.setSurface(android.view.Surface(st))
+                        player.isLooping = true
+                        player.setVolume(0f, 0f)
+                        player.setOnVideoSizeChangedListener { _, vw, vh -> cropVideoView(view, vw, vh) }
+                        player.setOnPreparedListener { it.start() }
+                        player.prepareAsync()
+                    } catch (e: Exception) {}
+                }
+                override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) {}
+                override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean = true
+                override fun onSurfaceTextureUpdated(st: SurfaceTexture) {}
+            }
+        }
+    })
+}
+
+private fun cropVideoView(v: TextureView, vw: Int, vh: Int) {
+    if (vw <= 0 || vh <= 0 || v.width == 0 || v.height == 0) return
+    val viewW = v.width.toFloat()
+    val viewH = v.height.toFloat()
+    val scale = maxOf(viewW / vw, viewH / vh)
+    v.setTransform(android.graphics.Matrix().apply { setScale(vw * scale / viewW, vh * scale / viewH, viewW / 2f, viewH / 2f) })
+}
+
+/** Диалог выбора фона профиля: как в теме, значками, своей картинкой или своим видео. */
+@Composable
+fun ProfileBgPickerDialog(id: String, onDismiss: () -> Unit) {
+    val themes = IllusionApp.instance.themes
+    val ctx = LocalContext.current
+    val s = LocalStrings.current
+    val t = LocalAppTheme.current
+    val scope = rememberCoroutineScope()
+    var pickingIcon by remember { mutableStateOf(false) }
+
+    val pickImage = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri: Uri? ->
+        if (uri != null) scope.launch {
+            val b = withContext(Dispatchers.IO) { Images.compressPhoto(ctx, uri, 1280) }
+            if (b != null) { themes.setProfileBgImage(id, b); onDismiss() } else toast(ctx, s["photo_failed"])
+        }
+    }
+    val pickVideo = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        if (uri != null) scope.launch {
+            val bytes = withContext(Dispatchers.IO) {
+                runCatching {
+                    ctx.contentResolver.openInputStream(uri)?.use { inp ->
+                        val out = java.io.ByteArrayOutputStream(); val buf = ByteArray(16384); var total = 0L
+                        while (true) {
+                            val n = inp.read(buf); if (n < 0) break; total += n
+                            if (total > 8 * 1024 * 1024) return@runCatching null
+                            out.write(buf, 0, n)
+                        }
+                        out.toByteArray()
+                    }
+                }.getOrNull()
+            }
+            if (bytes != null) { themes.setProfileBgVideo(id, bytes); onDismiss() } else toast(ctx, s["pbg_video_too_big"])
+        }
+    }
+
+    if (pickingIcon) {
+        AlertDialog(
+            onDismissRequest = { pickingIcon = false },
+            title = { Text(s["pbg_pick_icon"]) },
+            text = {
+                LazyVerticalGrid(GridCells.Adaptive(48.dp), Modifier.height(220.dp)) {
+                    gridItems(PROFILE_BG_ICONS) { icon ->
+                        Box(
+                            Modifier.size(48.dp).clip(RoundedCornerShape(12.dp)).background(Color(t.primary))
+                                .clickable { themes.setProfileBgIcon(id, icon); pickingIcon = false; onDismiss() },
+                            contentAlignment = Alignment.Center
+                        ) { Text(icon, fontSize = 22.sp) }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { pickingIcon = false }) { Text(s["close"]) } }
+        )
+        return
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(s["profile_bg"]) },
+        text = {
+            Column {
+                Text(s["pbg_hint"], color = Color(t.secondary), fontSize = 12.sp, modifier = Modifier.padding(bottom = 10.dp))
+                PickerRow(Ic.Wallpaper, s["pbg_default"]) { themes.clearProfileBg(id); onDismiss() }
+                PickerRow(Ic.EmojiEmotions, s["pbg_icons"]) { pickingIcon = true }
+                PickerRow(Ic.Photo, s["pbg_image"]) { pickImage.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
+                PickerRow(Ic.Videocam, s["pbg_video"]) { pickVideo.launch(arrayOf("video/*")) }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text(s["close"]) } }
+    )
+}
