@@ -25,8 +25,20 @@ object UpdateChecker {
             val c = (URL(BuildConfig.UPDATE_URL).openConnection() as HttpURLConnection).apply {
                 connectTimeout = 8000; readTimeout = 8000
                 setRequestProperty("Accept", "application/vnd.github+json")
+                setRequestProperty("X-GitHub-Api-Version", "2022-11-28")
+                // GitHub API требует User-Agent на ЛЮБОМ запросе и без него отвечает 403 Forbidden
+                // (не связано с содержимым репозитория или релиза) — это самая частая причина этой ошибки здесь.
+                setRequestProperty("User-Agent", "Illusion-Android-App")
             }
-            if (c.responseCode != 200) return@withContext UpdateResult.Failed("HTTP ${c.responseCode}")
+            if (c.responseCode != 200) {
+                // При 403/429 тело ответа обычно содержит понятную причину (например "API rate limit exceeded") —
+                // показываем её вместо голого кода, иначе непонятно, что делать дальше.
+                val detail = runCatching {
+                    (c.errorStream ?: c.inputStream)?.bufferedReader()?.use { it.readText() }
+                        ?.let { JSONObject(it).optString("message").ifEmpty { null } }
+                }.getOrNull()
+                return@withContext UpdateResult.Failed(if (detail != null) "HTTP ${c.responseCode}: $detail" else "HTTP ${c.responseCode}")
+            }
             val o = JSONObject(c.inputStream.bufferedReader().use { it.readText() })
             val tag = o.getString("tag_name").removePrefix("v")
             val releaseUrl = o.optString("html_url")
@@ -60,6 +72,7 @@ object UpdateChecker {
         try {
             val conn = (URL(url).openConnection() as HttpURLConnection).apply {
                 connectTimeout = 10_000; readTimeout = 20_000; instanceFollowRedirects = true
+                setRequestProperty("User-Agent", "Illusion-Android-App")
             }
             if (conn.responseCode !in 200..299) return@withContext null
             val total = conn.contentLengthLong

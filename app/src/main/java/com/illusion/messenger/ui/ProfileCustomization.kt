@@ -253,7 +253,7 @@ fun CheckIconsPickerDialog(onDismiss: () -> Unit) {
 
     if (pickingCustomFor != null) {
         EmojiGridDialog(onDismiss = { pickingCustomFor = null }) { emoji ->
-            if (pickingCustomFor == "check") themes.setCheckIcon(emoji) else themes.setPendingIcon(emoji)
+            if (pickingCustomFor == "check") themes.updateCheckIcon(emoji) else themes.updatePendingIcon(emoji)
             pickingCustomFor = null
         }
         return
@@ -270,7 +270,7 @@ fun CheckIconsPickerDialog(onDismiss: () -> Unit) {
                 Spacer(Modifier.height(6.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     CHECK_ICON_PRESETS.forEach { icon ->
-                        IconChoiceChip(icon, selected = themes.checkIcon == icon) { themes.setCheckIcon(icon) }
+                        IconChoiceChip(icon, selected = themes.checkIcon == icon) { themes.updateCheckIcon(icon) }
                     }
                     IconChoiceChip("+", selected = themes.checkIcon !in CHECK_ICON_PRESETS) { pickingCustomFor = "check" }
                 }
@@ -280,7 +280,7 @@ fun CheckIconsPickerDialog(onDismiss: () -> Unit) {
                 Spacer(Modifier.height(6.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     PENDING_ICON_PRESETS.forEach { icon ->
-                        IconChoiceChip(icon, selected = themes.pendingIcon == icon) { themes.setPendingIcon(icon) }
+                        IconChoiceChip(icon, selected = themes.pendingIcon == icon) { themes.updatePendingIcon(icon) }
                     }
                     IconChoiceChip("+", selected = themes.pendingIcon !in PENDING_ICON_PRESETS) { pickingCustomFor = "pending" }
                 }

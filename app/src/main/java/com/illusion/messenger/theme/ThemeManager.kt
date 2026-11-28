@@ -362,8 +362,10 @@ class ThemeManager(context: Context) {
     var pendingIcon by mutableStateOf(prefs.getString("pending_icon", null) ?: "🕓")
         private set
 
-    fun setCheckIcon(v: String) { checkIcon = v; prefs.edit().putString("check_icon", v).apply() }
-    fun setPendingIcon(v: String) { pendingIcon = v; prefs.edit().putString("pending_icon", v).apply() }
+    // Названы не setCheckIcon/setPendingIcon: такое имя совпало бы на уровне JVM с автоматическим сеттером
+    // свойства checkIcon/pendingIcon (даже private) и компилятор отказался бы собирать класс ("Platform declaration clash").
+    fun updateCheckIcon(v: String) { checkIcon = v; prefs.edit().putString("check_icon", v).apply() }
+    fun updatePendingIcon(v: String) { pendingIcon = v; prefs.edit().putString("pending_icon", v).apply() }
     fun resetCheckIcons() {
         checkIcon = "✓"; pendingIcon = "🕓"
         prefs.edit().remove("check_icon").remove("pending_icon").apply()
