@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.matchParentSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -162,16 +163,20 @@ fun ProfileBackdrop(id: String, modifier: Modifier = Modifier, content: @Composa
     val t = LocalAppTheme.current
     val bg = themes.profileBgFor(id)
     Box(modifier.background(Color(t.primary))) {
+        // matchParentSize(), а не fillMaxSize(): высота этой шапки определяется её содержимым (аватар, имя, кнопки),
+        // а не задана заранее. При fillMaxSize() в таком случае слой фона мерился бы с неограниченной высотой
+        // и схлопывался в нулевой размер — поэтому значки/видео не были видны. matchParentSize() ждёт,
+        // когда Box посчитает размер по остальным детям (ниже, content()), и только потом подстраивается под него.
         when (bg.mode) {
-            "icons" -> if (bg.icon != null) IconPatternBg(bg.icon)
+            "icons" -> if (bg.icon != null) IconPatternBg(bg.icon, Modifier.matchParentSize())
             "image" -> {
                 val file = themes.profileBgImageFile(id)
                 val img = remember(file) { file?.let { f -> BitmapFactory.decodeFile(f.absolutePath)?.asImageBitmap() } }
-                if (img != null) Image(img, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                if (img != null) Image(img, null, contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize())
             }
             "video" -> {
                 val file = themes.profileBgVideoFile(id)
-                if (file != null) LoopingVideoBg(file)
+                if (file != null) LoopingVideoBg(file, Modifier.matchParentSize())
             }
         }
         content()
@@ -180,8 +185,8 @@ fun ProfileBackdrop(id: String, modifier: Modifier = Modifier, content: @Composa
 
 /** Узор: выбранный значок повторяется по шапке полупрозрачной сеткой. */
 @Composable
-private fun IconPatternBg(icon: String) {
-    Box(Modifier.fillMaxSize()) {
+private fun IconPatternBg(icon: String, modifier: Modifier = Modifier) {
+    Box(modifier) {
         Column(Modifier.fillMaxSize()) {
             repeat(4) { row ->
                 Row(Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.SpaceEvenly) {
@@ -197,10 +202,10 @@ private fun IconPatternBg(icon: String) {
 
 /** Зацикленное фоновое видео без звука — как видео-обои профиля. */
 @Composable
-private fun LoopingVideoBg(file: File) {
+private fun LoopingVideoBg(file: File, modifier: Modifier = Modifier) {
     val player = remember { MediaPlayer() }
     DisposableEffect(player) { onDispose { runCatching { player.release() } } }
-    androidx.compose.ui.viewinterop.AndroidView(modifier = Modifier.fillMaxSize(), factory = { c ->
+    androidx.compose.ui.viewinterop.AndroidView(modifier = modifier, factory = { c ->
         TextureView(c).apply {
             val view = this
             surfaceTextureListener = object : TextureView.SurfaceTextureListener {
