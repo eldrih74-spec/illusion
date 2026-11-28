@@ -132,7 +132,7 @@ fun DeleteManyDialog(count: Int, canForAll: Boolean, isGroup: Boolean, onDismiss
 
 /** Выбор чатов для пересылки: поиск, отметки, «Отправить». Один выбранный чат — после отправки он откроется. */
 @Composable
-fun ForwardDialog(count: Int, onDismiss: () -> Unit, onSend: (List<String>) -> Unit) {
+fun ForwardDialog(count: Int, allowTrash: Boolean = true, onDismiss: () -> Unit, onSend: (List<String>) -> Unit) {
     val store = IllusionApp.instance.store
     val s = LocalStrings.current
     val t = LocalAppTheme.current
@@ -143,6 +143,8 @@ fun ForwardDialog(count: Int, onDismiss: () -> Unit, onSend: (List<String>) -> U
         store.peers.filter { p -> p.contact || lastTs.containsKey(p.id) }.map { Triple(it.id, it.name, false) })
         .filter { query.isBlank() || it.second.contains(query, ignoreCase = true) }
         .sortedByDescending { lastTs[it.first] ?: 0L }
+    // «Хлам» — локальная папка «себе», всегда сверху, если подходит под поиск
+    val showTrash = allowTrash && (query.isBlank() || s["trash_tab"].contains(query, ignoreCase = true))
 
     Dialog(onDismissRequest = onDismiss) {
         Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(28.dp)).background(Color(t.background)).padding(vertical = 14.dp)) {
@@ -152,6 +154,22 @@ fun ForwardDialog(count: Int, onDismiss: () -> Unit, onSend: (List<String>) -> U
             OutlinedTextField(query, { query = it }, singleLine = true, placeholder = { Text(s["search"]) },
                 leadingIcon = { Icon(Ic.Search, null) }, modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp))
             LazyColumn(Modifier.fillMaxWidth().heightIn(max = 380.dp)) {
+                if (showTrash) item {
+                    val on = TRASH_ID in chosen
+                    Row(Modifier.roundedRow().clickable { if (on) chosen.remove(TRASH_ID) else chosen.add(TRASH_ID) }.padding(horizontal = 8.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.size(42.dp).clip(CircleShape).background(Color(t.accent)), contentAlignment = Alignment.Center) {
+                            Icon(Ic.Delete, null, tint = Color.White, modifier = Modifier.size(20.dp))
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Text(s["trash_tab"], color = Color(t.text), fontWeight = FontWeight.Medium,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                        Box(Modifier.size(24.dp).clip(CircleShape).background(if (on) Color(t.accent) else Color.Transparent)
+                            .border(1.8.dp, if (on) Color(t.accent) else Color(t.secondary), CircleShape), contentAlignment = Alignment.Center) {
+                            if (on) Icon(Ic.Check, null, tint = Color.White, modifier = Modifier.size(15.dp))
+                        }
+                    }
+                }
                 items(chats, key = { it.first }) { (id, name, isGroup) ->
                     val on = id in chosen
                     Row(Modifier.roundedRow().clickable { if (on) chosen.remove(id) else chosen.add(id) }.padding(horizontal = 8.dp, vertical = 6.dp),
@@ -166,7 +184,7 @@ fun ForwardDialog(count: Int, onDismiss: () -> Unit, onSend: (List<String>) -> U
                         }
                     }
                 }
-                if (chats.isEmpty()) item { Text("—", color = Color(t.secondary), modifier = Modifier.padding(20.dp)) }
+                if (chats.isEmpty() && !showTrash) item { Text("—", color = Color(t.secondary), modifier = Modifier.padding(20.dp)) }
             }
             Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp), horizontalArrangement = Arrangement.End,
                 verticalAlignment = Alignment.CenterVertically) {

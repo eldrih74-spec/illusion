@@ -121,6 +121,7 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
@@ -189,6 +190,22 @@ private fun ChatScreenBody(nav: Nav, peerId: String) {
     val keyWarning = store.keyWarnings[peerId]
 
     var text by remember { mutableStateOf(TextFieldValue("")) }
+    // Поиск эмодзи через «:» — активен, пока после последнего «:» до курсора нет пробела/переноса.
+    // first — позиция самого «:» в тексте (куда вставлять выбранный эмодзи), second — то, что набрано после него.
+    val emojiTrigger: Pair<Int, String>? = run {
+        val cursor = text.selection.end.coerceIn(0, text.text.length)
+        val uptoCursor = text.text.substring(0, cursor)
+        val lastColon = uptoCursor.lastIndexOf(':')
+        if (lastColon == -1) return@run null
+        val after = uptoCursor.substring(lastColon + 1)
+        if (after.contains(' ') || after.contains('\n') || after.length > 24) null else lastColon to after
+    }
+    fun insertEmojiToken(replacement: String) {
+        val colonIdx = emojiTrigger?.first ?: return
+        val cursor = text.selection.end.coerceIn(0, text.text.length)
+        val newText = text.text.substring(0, colonIdx) + replacement + text.text.substring(cursor)
+        text = TextFieldValue(newText, TextRange(colonIdx + replacement.length))
+    }
     var panel by remember { mutableStateOf(false) }
     var panelTab by remember { mutableIntStateOf(0) }
     var showInfo by remember { mutableStateOf(false) }
@@ -629,6 +646,8 @@ private fun ChatScreenBody(nav: Nav, peerId: String) {
                 }
             }
 
+            emojiTrigger?.let { (_, query) -> EmojiSearchRow(query) { pick -> insertEmojiToken(pick) } }
+
             if (selecting) {
                 SelectionBottomBar(canForward = selMsgs.none { it.kind == MsgKind.CALL },
                     onDelete = { deleteMany = true }, onForward = { forwardList = selMsgs })
@@ -890,10 +909,12 @@ private fun ChatScreenBody(nav: Nav, peerId: String) {
     }
     forwardList?.let { list ->
         ForwardDialog(list.size, onDismiss = { forwardList = null }) { targets ->
-            node.forward(list, targets, authorOf)
+            if (TRASH_ID in targets) list.forEach { m -> store.addToTrash(m.kind, m.text, m.file, m.fileName, m.fwdFrom ?: authorOf(m)) }
+            val realTargets = targets.filter { it != TRASH_ID }
+            if (realTargets.isNotEmpty()) node.forward(list, realTargets, authorOf)
             forwardList = null; selected.clear()
             toast(ctx, s["forwarded"])
-            val only = targets.singleOrNull()
+            val only = realTargets.singleOrNull()
             if (only != null && only != peerId) nav.go(Screen.Chat(only))
         }
     }
@@ -1257,6 +1278,7 @@ private fun centerCrop(v: TextureView, vw: Int, vh: Int) {
 }
 
 /** Панель: стандартные эмодзи / мои смайлики / стикеры. */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun EmojiStickerPanel(
     onTab: (Int) -> Unit = {},
@@ -1268,9 +1290,24 @@ fun EmojiStickerPanel(
     val store = IllusionApp.instance.store
     val s = LocalStrings.current
     val t = LocalAppTheme.current
+    val ctx = LocalContext.current
+    val haptic = LocalHapticFeedback.current
     var tab by remember { mutableIntStateOf(0) }
     LaunchedEffect(tab) { onTab(tab) }
     var packIdx by remember { mutableIntStateOf(0) }
+
+    fun toggleFavEmoji(token: String) {
+        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+        val adding = !store.isFavoriteEmoji(token)
+        store.toggleFavoriteEmoji(token)
+        toast(ctx, if (adding) s["added_to_trash"] else s["removed_from_trash"])
+    }
+    fun toggleFavSticker(file: String) {
+        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+        val adding = !store.isFavoriteSticker(file)
+        store.toggleFavoriteSticker(file)
+        toast(ctx, if (adding) s["added_to_trash"] else s["removed_from_trash"])
+    }
 
     Column(Modifier.fillMaxWidth().height(300.dp).background(Color(t.background))) {
         ScrollableTabRow(selectedTabIndex = tab, containerColor = Color(t.background), contentColor = Color(t.accent), edgePadding = 8.dp) {
@@ -1278,12 +1315,14 @@ fun EmojiStickerPanel(
             Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text(s["my_emoji"]) })
             Tab(selected = tab == 2, onClick = { tab = 2 }, text = { Text(s["stickers"]) })
             Tab(selected = tab == 3, onClick = { tab = 3 }, text = { Text(s["own_emoji_tab"]) })
+            Tab(selected = tab == 4, onClick = { tab = 4 }, text = { Text(s["trash_tab"]) })
         }
         when (tab) {
             0 -> LazyVerticalGrid(GridCells.Adaptive(44.dp), Modifier.fillMaxSize()) {
                 gridItems(STANDARD_EMOJI) { e ->
                     val noto = if (NotoEmoji.volumetric) NotoEmoji.byText[e] else null
-                    Box(Modifier.size(44.dp).clip(RoundedCornerShape(12.dp)).clickable { onEmoji(e) }, contentAlignment = Alignment.Center) {
+                    Box(Modifier.size(44.dp).clip(RoundedCornerShape(12.dp))
+                        .combinedClickable(onClick = { onEmoji(e) }, onLongClick = { toggleFavEmoji(e) }), contentAlignment = Alignment.Center) {
                         if (noto != null) NotoStatic(noto, 32.dp) else Text(e, fontSize = 26.sp)
                     }
                 }
@@ -1292,7 +1331,11 @@ fun EmojiStickerPanel(
                 item { AddTile(56.dp, onCreateEmoji) }
                 gridItems(store.emojis.toList(), key = { it.code }) { e ->
                     val img = remember(e.file) { Images.load(store.media(e.file), 128) }
-                    Column(Modifier.clickable { onEmoji(":${e.code}: ") }.padding(4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Column(
+                        Modifier.combinedClickable(onClick = { onEmoji(":${e.code}: ") }, onLongClick = { toggleFavEmoji(":${e.code}:") })
+                            .padding(4.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
                         if (img != null) Image(img, e.code, Modifier.size(36.dp))
                         Text(e.code, fontSize = 9.sp, color = Color(t.secondary), maxLines = 1)
                     }
@@ -1319,20 +1362,104 @@ fun EmojiStickerPanel(
                 } else LazyVerticalGrid(GridCells.Adaptive(84.dp), Modifier.fillMaxSize()) {
                     item { AddTile(84.dp, onManageStickers) }
                     gridItems(pack.stickers, key = { it.id }) { st ->
-                        Box(Modifier.size(84.dp).clickable { onSticker(st.file) }.padding(6.dp)) {
+                        Box(
+                            Modifier.size(84.dp)
+                                .combinedClickable(onClick = { onSticker(st.file) }, onLongClick = { toggleFavSticker(st.file) })
+                                .padding(6.dp)
+                        ) {
                             StickerImage(store.media(st.file), Modifier.fillMaxSize(), 256)
                         }
                     }
                 }
             }
             // Свои анимированные «Иллюзия» — двигаются прямо в панели, как в Telegram
-            else -> LazyVerticalGrid(GridCells.Adaptive(62.dp), Modifier.fillMaxSize().padding(4.dp)) {
+            3 -> LazyVerticalGrid(GridCells.Adaptive(62.dp), Modifier.fillMaxSize().padding(4.dp)) {
                 gridItems(NotoEmoji.ownList, key = { it.cp }) { e ->
-                    Box(Modifier.size(62.dp).clip(RoundedCornerShape(14.dp)).clickable { onEmoji(e.emoji) },
-                        contentAlignment = Alignment.Center) {
+                    Box(
+                        Modifier.size(62.dp).clip(RoundedCornerShape(14.dp))
+                            .combinedClickable(onClick = { onEmoji(e.emoji) }, onLongClick = { toggleFavEmoji(e.emoji) }),
+                        contentAlignment = Alignment.Center
+                    ) {
                         NotoAnimated(e, 46.dp, forceOwn = true)
                     }
                 }
+            }
+            // «Хлам»: избранные эмодзи и стикеры, добавленные долгим нажатием в других вкладках.
+            else -> {
+                val favEmoji = store.favoriteEmoji.toList()
+                val favStickerFiles = store.favoriteStickers.toSet()
+                val favStickers = store.packs.flatMap { it.stickers }.filter { it.file in favStickerFiles }
+                if (favEmoji.isEmpty() && favStickers.isEmpty()) {
+                    Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+                        Text(s["trash_empty"], color = Color(t.secondary), textAlign = TextAlign.Center)
+                    }
+                } else LazyVerticalGrid(GridCells.Adaptive(56.dp), Modifier.fillMaxSize().padding(4.dp)) {
+                    gridItems(favEmoji, key = { "e:$it" }) { token ->
+                        val custom = if (token.startsWith(":") && token.endsWith(":"))
+                            store.emojis.firstOrNull { ":${it.code}:" == token } else null
+                        Box(
+                            Modifier.size(56.dp).clip(RoundedCornerShape(12.dp))
+                                .combinedClickable(
+                                    onClick = { onEmoji(if (custom != null) "$token " else token) },
+                                    onLongClick = { toggleFavEmoji(token) }
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (custom != null) {
+                                val img = remember(custom.file) { Images.load(store.media(custom.file), 128) }
+                                if (img != null) Image(img, custom.code, Modifier.size(36.dp))
+                            } else {
+                                val noto = if (NotoEmoji.volumetric) NotoEmoji.byText[token] else null
+                                if (noto != null) NotoStatic(noto, 32.dp) else Text(token, fontSize = 26.sp)
+                            }
+                        }
+                    }
+                    gridItems(favStickers, key = { "s:${it.id}" }) { st ->
+                        Box(
+                            Modifier.size(84.dp)
+                                .combinedClickable(onClick = { onSticker(st.file) }, onLongClick = { toggleFavSticker(st.file) })
+                                .padding(6.dp)
+                        ) {
+                            StickerImage(store.media(st.file), Modifier.fillMaxSize(), 256)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Подсказки по «:query»: свои смайлики «Иллюзия» по коду + стандартные эмодзи по ключевым словам. */
+@Composable
+private fun EmojiSearchRow(query: String, onPick: (String) -> Unit) {
+    val store = IllusionApp.instance.store
+    val t = LocalAppTheme.current
+    val custom = remember(query, store.emojis.size) {
+        if (query.isBlank()) store.emojis.toList().take(16)
+        else store.emojis.filter { it.code.contains(query, ignoreCase = true) }.take(16)
+    }
+    val standard = remember(query) { searchStandardEmoji(query, 24) }
+    if (custom.isEmpty() && standard.isEmpty()) return
+    Surface(color = Color(t.background)) {
+        LazyRow(
+            Modifier.fillMaxWidth().padding(vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            contentPadding = PaddingValues(horizontal = 10.dp)
+        ) {
+            items(custom, key = { "c:" + it.code }) { e ->
+                val img = remember(e.file) { Images.load(store.media(e.file), 128) }
+                Box(
+                    Modifier.size(40.dp).clip(RoundedCornerShape(10.dp)).background(Color(t.bubbleIn))
+                        .clickable { onPick(":${e.code}: ") },
+                    contentAlignment = Alignment.Center
+                ) { if (img != null) Image(img, e.code, Modifier.size(28.dp)) }
+            }
+            items(standard, key = { "s:" + it }) { e ->
+                val noto = if (NotoEmoji.volumetric) NotoEmoji.byText[e] else null
+                Box(
+                    Modifier.size(40.dp).clip(RoundedCornerShape(10.dp)).clickable { onPick(e) },
+                    contentAlignment = Alignment.Center
+                ) { if (noto != null) NotoStatic(noto, 28.dp) else Text(e, fontSize = 22.sp) }
             }
         }
     }

@@ -35,13 +35,14 @@ data class IllusionTheme(
     val bubbleIn: Int,    // входящие
     val text: Int,
     val secondary: Int,
-    val builtIn: Boolean = false
+    val builtIn: Boolean = false,
+    val icon: String? = null   // эмодзи-значок темы в списке (необязательно)
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("format", "illusion-theme-1").put("id", id).put("name", name).put("dark", dark)
         .put("primary", hex(primary)).put("accent", hex(accent)).put("background", hex(background))
         .put("chatBg", hex(chatBg)).put("bubbleOut", hex(bubbleOut)).put("bubbleIn", hex(bubbleIn))
-        .put("text", hex(text)).put("secondary", hex(secondary))
+        .put("text", hex(text)).put("secondary", hex(secondary)).put("icon", icon ?: "")
 
     companion object {
         fun hex(c: Int) = String.format("#%08X", c)
@@ -53,7 +54,8 @@ data class IllusionTheme(
             primary = parse(o.getString("primary")), accent = parse(o.getString("accent")),
             background = parse(o.getString("background")), chatBg = parse(o.getString("chatBg")),
             bubbleOut = parse(o.getString("bubbleOut")), bubbleIn = parse(o.getString("bubbleIn")),
-            text = parse(o.getString("text")), secondary = parse(o.getString("secondary"))
+            text = parse(o.getString("text")), secondary = parse(o.getString("secondary")),
+            icon = o.optString("icon").ifEmpty { null }
         )
     }
 }
@@ -63,13 +65,13 @@ private fun c(v: Long) = v.toInt()
 val BUILT_IN_THEMES = listOf(
     IllusionTheme("tg_day", "Telegram Day", false,
         c(0xFF517DA2), c(0xFF3390EC), c(0xFFFFFFFF), c(0xFFCFDDE8),
-        c(0xFFEFFDDE), c(0xFFFFFFFF), c(0xFF000000), c(0xFF8D8E90), true),
+        c(0xFFEFFDDE), c(0xFFFFFFFF), c(0xFF000000), c(0xFF8D8E90), true, icon = "\ud83c\udf1e"),
     IllusionTheme("tg_night", "Telegram Night", true,
         c(0xFF242F3D), c(0xFF5EA5E8), c(0xFF17212B), c(0xFF0E1621),
-        c(0xFF2B5278), c(0xFF182533), c(0xFFFFFFFF), c(0xFF7F91A4), true),
+        c(0xFF2B5278), c(0xFF182533), c(0xFFFFFFFF), c(0xFF7F91A4), true, icon = "\ud83c\udf19"),
     IllusionTheme("illusion", "Иллюзия", true,
         c(0xFF2A1B3D), c(0xFFB388FF), c(0xFF1A1226), c(0xFF120C1C),
-        c(0xFF5B3A8C), c(0xFF2A2038), c(0xFFFFFFFF), c(0xFF9C8FB0), true),
+        c(0xFF5B3A8C), c(0xFF2A2038), c(0xFFFFFFFF), c(0xFF9C8FB0), true, icon = "\u2728"),
 )
 
 /** Значки для узорчатого фона профиля (тайлинг по шапке). */

@@ -2,6 +2,21 @@ package com.illusion.messenger.ui
 
 import com.illusion.messenger.ui.icons.Ic
 import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.drag
+import androidx.compose.foundation.layout.offset
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.sin
+import kotlin.math.sqrt
+import kotlin.math.roundToInt
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -221,14 +236,14 @@ fun SettingsItem(icon: ImageVector, title: String, subtitle: String? = null, onC
     }
 }
 
-/** HSV-палитра + ввод HEX. */
+/** Диаграмма (круг оттенок/насыщенность) + яркость + ввод HEX. */
 @Composable
 fun ColorPickerDialog(initial: Int, onDismiss: () -> Unit, onPick: (Int) -> Unit) {
     val s = LocalStrings.current
     val start = remember { FloatArray(3).also { android.graphics.Color.colorToHSV(initial, it) } }
     var h by remember { mutableFloatStateOf(start[0].coerceIn(0f, 360f)) }
-    var sat by remember { mutableFloatStateOf(start[1]) }
-    var v by remember { mutableFloatStateOf(start[2]) }
+    var sat by remember { mutableFloatStateOf(start[1].coerceIn(0f, 1f)) }
+    var v by remember { mutableFloatStateOf(start[2].coerceIn(0f, 1f)) }
     val color = Color.hsv(h, sat, v)
     var hex by remember { mutableStateOf(String.format("%06X", initial and 0xFFFFFF)) }
 
@@ -240,12 +255,16 @@ fun ColorPickerDialog(initial: Int, onDismiss: () -> Unit, onPick: (Int) -> Unit
         text = {
             Column {
                 Box(
-                    Modifier.fillMaxWidth().height(56.dp).clip(RoundedCornerShape(12.dp)).background(color)
+                    Modifier.fillMaxWidth().height(44.dp).clip(RoundedCornerShape(12.dp)).background(color)
                         .border(1.dp, Color.Gray.copy(alpha = 0.4f), RoundedCornerShape(12.dp))
                 )
-                Spacer(Modifier.height(8.dp))
-                Text("H"); Slider(value = h, onValueChange = { h = it; hex = hexOf(h, sat, v) }, valueRange = 0f..360f)
-                Text("S"); Slider(value = sat, onValueChange = { sat = it; hex = hexOf(h, sat, v) })
+                Spacer(Modifier.height(12.dp))
+                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    ColorWheel(hue = h, sat = sat) { nh, ns -> h = nh; sat = ns; hex = hexOf(h, sat, v) }
+                }
+                Spacer(Modifier.height(6.dp))
+                Text(s["color_wheel_hint"], fontSize = 11.sp, color = Color.Gray)
+                Spacer(Modifier.height(4.dp))
                 Text("V"); Slider(value = v, onValueChange = { v = it; hex = hexOf(h, sat, v) })
                 OutlinedTextField(
                     value = hex,
@@ -265,6 +284,83 @@ fun ColorPickerDialog(initial: Int, onDismiss: () -> Unit, onPick: (Int) -> Unit
 }
 
 private fun hexOf(h: Float, s: Float, v: Float) = String.format("%06X", Color.hsv(h, s, v).toArgb() and 0xFFFFFF)
+
+/**
+ * Круговая диаграмма выбора оттенка и насыщенности: угол вокруг центра — оттенок (0..360°),
+ * расстояние от центра — насыщенность (0..1). Яркость сюда не влияет (диск рисуется при value=1,
+ * чтобы не становиться неразличимо тёмным) — её настраивает отдельный слайдер ниже.
+ * Касание или перетаскивание пальцем в любой точке круга сразу меняют цвет.
+ */
+@Composable
+private fun ColorWheel(hue: Float, sat: Float, onPick: (Float, Float) -> Unit, size: Dp = 220.dp) {
+    val density = LocalDensity.current
+    val bitmap = remember { buildHueSatWheel(160) }
+    var layoutSize by remember { mutableStateOf(IntSize.Zero) }
+    val markerDp = 16.dp
+    val markerPxHalf = with(density) { (markerDp / 2).roundToPx() }
+
+    Box(
+        Modifier
+            .size(size)
+            .onSizeChanged { layoutSize = it }
+            .pointerInput(Unit) {
+                fun handle(pos: Offset) {
+                    val cx = this.size.width / 2f
+                    val cy = this.size.height / 2f
+                    val radius = minOf(cx, cy)
+                    if (radius <= 0f) return
+                    val dx = pos.x - cx
+                    val dy = pos.y - cy
+                    val r = sqrt(dx * dx + dy * dy).coerceAtMost(radius)
+                    val angle = (atan2(dy, dx) * 180f / kotlin.math.PI.toFloat() + 360f) % 360f
+                    onPick(angle, (r / radius).coerceIn(0f, 1f))
+                }
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    handle(down.position)
+                    drag(down.id) { change -> handle(change.position); change.consume() }
+                }
+            }
+    ) {
+        Image(bitmap, null, Modifier.fillMaxSize().clip(CircleShape))
+        val cx = layoutSize.width / 2f
+        val cy = layoutSize.height / 2f
+        val radius = minOf(cx, cy)
+        val angleRad = hue * (kotlin.math.PI.toFloat() / 180f)
+        val r = sat * radius
+        val mx = (cx + r * cos(angleRad)).roundToInt()
+        val my = (cy + r * sin(angleRad)).roundToInt()
+        Box(
+            Modifier
+                .offset { IntOffset(mx - markerPxHalf, my - markerPxHalf) }
+                .size(markerDp)
+                .clip(CircleShape)
+                .border(2.dp, Color.White, CircleShape)
+        )
+    }
+}
+
+/** Диск оттенок/насыщенность sizePx×sizePx, вычисляется один раз (кэшируется через remember). */
+private fun buildHueSatWheel(sizePx: Int): ImageBitmap {
+    val bmp = android.graphics.Bitmap.createBitmap(sizePx, sizePx, android.graphics.Bitmap.Config.ARGB_8888)
+    val pixels = IntArray(sizePx * sizePx)
+    val center = sizePx / 2f
+    val hsv = floatArrayOf(0f, 0f, 1f)
+    for (y in 0 until sizePx) {
+        for (x in 0 until sizePx) {
+            val dx = x + 0.5f - center
+            val dy = y + 0.5f - center
+            val r = sqrt(dx * dx + dy * dy)
+            pixels[y * sizePx + x] = if (r > center) 0 else {
+                hsv[0] = (atan2(dy, dx) * 180f / kotlin.math.PI.toFloat() + 360f) % 360f
+                hsv[1] = (r / center).coerceIn(0f, 1f)
+                android.graphics.Color.HSVToColor(hsv)
+            }
+        }
+    }
+    bmp.setPixels(pixels, 0, sizePx, 0, 0, sizePx, sizePx)
+    return bmp.asImageBitmap()
+}
 
 fun toast(ctx: Context, msg: String) = Toast.makeText(ctx, msg, Toast.LENGTH_SHORT).show()
 

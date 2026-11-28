@@ -134,9 +134,9 @@ private fun PickerRow(icon: androidx.compose.ui.graphics.vector.ImageVector, lab
     }
 }
 
-/** Простая сетка стандартных эмодзи для выбора значка. */
+/** Простая сетка стандартных эмодзи для выбора значка. Используется и для значка у имени, и для значка темы. */
 @Composable
-private fun EmojiGridDialog(onDismiss: () -> Unit, onPick: (String) -> Unit) {
+fun EmojiGridDialog(onDismiss: () -> Unit, onPick: (String) -> Unit) {
     val s = LocalStrings.current
     AlertDialog(
         onDismissRequest = onDismiss,

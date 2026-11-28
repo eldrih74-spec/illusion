@@ -60,6 +60,7 @@ sealed interface Screen {
     data class GroupInfo(val id: String) : Screen
     data class ChatLook(val peerId: String) : Screen
     data class UserProfile(val peerId: String) : Screen
+    data object Trash : Screen
 }
 
 /** Простейшая навигация со стеком (живёт в Application → переживает поворот экрана). */
@@ -177,6 +178,7 @@ class MainActivity : ComponentActivity() {
                                 is Screen.GroupInfo -> key(sc.id) { GroupInfoScreen(nav, sc.id) }
                                 is Screen.ChatLook -> key(sc.peerId) { ChatLookScreen(nav, sc.peerId) }
                                 is Screen.UserProfile -> key(sc.peerId) { UserProfileScreen(nav, sc.peerId) }
+                                Screen.Trash -> TrashScreen(nav)
                             }
                           }
                         }

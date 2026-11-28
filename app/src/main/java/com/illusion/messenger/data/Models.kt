@@ -55,3 +55,17 @@ data class ChatMessage(
 data class CustomEmoji(val code: String, val file: String)
 data class Sticker(val id: String, val file: String)
 data class StickerPack(val id: String, val name: String, val stickers: List<Sticker>)
+
+/** Зарезервированный id папки «Хлам» — локальное хранилище, никогда не совпадает с id собеседника (UUID) или группы ("g:..."). */
+const val TRASH_ID = "trash"
+
+/** Что-то пересланное себе в «Хлам»: медиафайл или текст из любого чата. Хранится только на этом телефоне, никуда не отправляется. */
+data class TrashItem(
+    val id: String,
+    val kind: MsgKind,
+    val text: String,
+    val file: String?,
+    val fileName: String? = null,
+    val ts: Long,
+    val sourceName: String? = null   // откуда переслано — для подписи в «Хламе»
+)

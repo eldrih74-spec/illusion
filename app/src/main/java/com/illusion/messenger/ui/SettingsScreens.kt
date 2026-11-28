@@ -31,6 +31,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -377,6 +380,7 @@ fun ThemesScreen(nav: Nav) {
                         }
                     }
                     Spacer(Modifier.width(12.dp))
+                    if (th.icon != null) { Text(th.icon, fontSize = 16.sp); Spacer(Modifier.width(6.dp)) }
                     Text(th.name, color = Color(t.text), modifier = Modifier.weight(1f))
                     IconButton(onClick = { copyToClipboard(ctx, tm.export(th)); toast(ctx, s["copied"]) }) {
                         Icon(Ic.ContentCopy, null, tint = Color(t.secondary))
@@ -416,7 +420,10 @@ private fun IllusionTheme.withColor(k: String, v: Int): IllusionTheme = when (k)
 fun ThemePreview(th: IllusionTheme) {
     Column(Modifier.fillMaxWidth().height(210.dp).clip(RoundedCornerShape(12.dp)).background(Color(th.chatBg))) {
         Box(Modifier.fillMaxWidth().height(44.dp).background(Color(th.primary)).padding(horizontal = 12.dp), contentAlignment = Alignment.CenterStart) {
-            Text(th.name, color = Color.White, fontWeight = FontWeight.SemiBold)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (th.icon != null) { Text(th.icon, fontSize = 16.sp); Spacer(Modifier.width(6.dp)) }
+                Text(th.name, color = Color.White, fontWeight = FontWeight.SemiBold)
+            }
         }
         Column(Modifier.fillMaxWidth().weight(1f).padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Box(Modifier.clip(RoundedCornerShape(14.dp)).background(Color(th.bubbleIn)).padding(10.dp)) {
@@ -442,6 +449,7 @@ fun ThemeEditScreen(nav: Nav, id: String) {
     if (orig == null) { LaunchedEffect(Unit) { nav.back() }; return }
     var th by remember { mutableStateOf(orig) }
     var picking by remember { mutableStateOf<String?>(null) }
+    var pickingIcon by remember { mutableStateOf(false) }
 
     Column(Modifier.fillMaxSize()) {
         TgTopBar(s["theme_editor"], onBack = { nav.back() }, actions = {
@@ -454,6 +462,19 @@ fun ThemeEditScreen(nav: Nav, id: String) {
             Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(s["dark_theme"], color = Color(t.text), modifier = Modifier.weight(1f))
                 Switch(checked = th.dark, onCheckedChange = { th = th.copy(dark = it) })
+            }
+            Row(
+                Modifier.fillMaxWidth().clickable { pickingIcon = true }.padding(vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(s["theme_icon"], color = Color(t.text))
+                    Text(s["theme_icon_hint"], color = Color(t.secondary), fontSize = 12.sp)
+                }
+                Box(
+                    Modifier.size(34.dp).clip(CircleShape).background(Color(t.bubbleIn)),
+                    contentAlignment = Alignment.Center
+                ) { if (th.icon != null) Text(th.icon!!, fontSize = 18.sp) else Icon(Ic.Close, null, tint = Color(t.secondary), modifier = Modifier.size(16.dp)) }
             }
             themeFields.forEach { k ->
                 Row(
@@ -470,6 +491,34 @@ fun ThemeEditScreen(nav: Nav, id: String) {
     }
     picking?.let { field ->
         ColorPickerDialog(th.color(field), onDismiss = { picking = null }) { v -> th = th.withColor(field, v); picking = null }
+    }
+    if (pickingIcon) {
+        AlertDialog(
+            onDismissRequest = { pickingIcon = false },
+            title = { Text(s["theme_icon"]) },
+            text = {
+                Column {
+                    Row(
+                        Modifier.fillMaxWidth().clickable { th = th.copy(icon = null); pickingIcon = false }.padding(vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Ic.Close, null, tint = Color(t.secondary))
+                        Spacer(Modifier.width(12.dp))
+                        Text(s["theme_icon_none"], color = Color(t.text))
+                    }
+                    LazyVerticalGrid(GridCells.Adaptive(44.dp), Modifier.height(260.dp)) {
+                        gridItems(STANDARD_EMOJI) { e ->
+                            Box(
+                                Modifier.size(44.dp).clip(RoundedCornerShape(12.dp))
+                                    .clickable { th = th.copy(icon = e); pickingIcon = false },
+                                contentAlignment = Alignment.Center
+                            ) { Text(e, fontSize = 24.sp) }
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { pickingIcon = false }) { Text(s["close"]) } }
+        )
     }
 }
 

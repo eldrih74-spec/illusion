@@ -48,6 +48,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.illusion.messenger.IllusionApp
 import com.illusion.messenger.data.ChatMessage
+import com.illusion.messenger.data.MsgStatus
+import com.illusion.messenger.data.TRASH_ID
 import com.illusion.messenger.i18n.LocalStrings
 import com.illusion.messenger.i18n.Strings
 import com.illusion.messenger.theme.LocalAppTheme
@@ -108,6 +110,29 @@ fun ChatListScreen(nav: Nav) {
                 placeholder = { Text(s["search"]) },
                 modifier = Modifier.fillMaxWidth().padding(8.dp)
             )
+            // «Хлам» — папка «себе» для пересланных файлов и текстов. Закреплена сверху, как «Сохранённое» в Telegram.
+            if (query.isBlank() || s["trash_tab"].contains(query, ignoreCase = true)) {
+                val lastTrash = store.trash.firstOrNull()
+                Row(
+                    Modifier.roundedRow().clickable { nav.go(Screen.Trash) }.padding(horizontal = 8.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(Modifier.size(54.dp).clip(CircleShape).background(Color(t.accent)), contentAlignment = Alignment.Center) {
+                        Icon(Ic.Delete, null, tint = Color.White, modifier = Modifier.size(26.dp))
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(s["trash_tab"], fontWeight = FontWeight.SemiBold, fontSize = 16.sp, color = Color(t.text))
+                        Text(
+                            if (lastTrash == null) s["trash_empty_short"] else IllusionApp.instance.node.preview(
+                                ChatMessage(lastTrash.id, TRASH_ID, true, lastTrash.kind, lastTrash.text, lastTrash.file, lastTrash.ts, MsgStatus.SENT, lastTrash.fileName), s
+                            ),
+                            color = Color(t.secondary), fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    if (lastTrash != null) Text(formatTime(lastTrash.ts), color = Color(t.secondary), fontSize = 13.sp)
+                }
+            }
             if (chats.isEmpty() && foundMessages.isEmpty()) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Text(if (query.isBlank()) s["no_chats"] else "—", color = Color(t.secondary), textAlign = TextAlign.Center)

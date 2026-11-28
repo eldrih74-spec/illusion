@@ -289,6 +289,44 @@ class Store(context: Context) {
         save()
     }
 
+    // ---------- «Хлам»: избранные эмодзи и стикеры под рукой ----------
+    // favoriteEmoji хранит то же, что вставляется в текст: литеральный символ для обычных,
+    // ":code:" для своих смайликов «Иллюзия» — так один список покрывает оба случая без путаницы.
+    val favoriteEmoji = mutableStateListOf<String>()
+    val favoriteStickers = mutableStateListOf<String>()   // имена файлов стикеров (как Sticker.file)
+
+    fun isFavoriteEmoji(token: String) = token in favoriteEmoji
+    fun toggleFavoriteEmoji(token: String) = ui {
+        if (!favoriteEmoji.remove(token)) favoriteEmoji.add(token)
+        save()
+    }
+
+    fun isFavoriteSticker(file: String) = file in favoriteStickers
+    fun toggleFavoriteSticker(file: String) = ui {
+        if (!favoriteStickers.remove(file)) favoriteStickers.add(file)
+        save()
+    }
+
+    // ---------- «Хлам»: пересланные себе медиафайлы и тексты ----------
+    // Чисто локальное хранилище — никуда не отправляется и не проходит через P2P. Новое — сверху.
+    val trash = mutableStateListOf<TrashItem>()
+
+    fun addToTrash(kind: MsgKind, text: String, file: String?, fileName: String?, sourceName: String?) = ui {
+        val copy = file?.let { name ->
+            val f = media(name)
+            if (f.exists()) runCatching { saveMedia(f.readBytes(), name.substringAfterLast('.', "bin")) }.getOrNull() else null
+        }
+        if (file != null && copy == null) return@ui   // исходный файл уже удалён — нечего копировать
+        trash.add(0, TrashItem(UUID.randomUUID().toString(), kind, text, copy, fileName, System.currentTimeMillis(), sourceName))
+        save()
+    }
+
+    fun removeFromTrash(id: String) = ui {
+        trash.firstOrNull { it.id == id }?.file?.let { media(it).delete() }
+        trash.removeAll { it.id == id }
+        save()
+    }
+
     // ---------- Сохранение на диск ----------
     /** Дождаться, пока все отложенные записи попадут на диск (вызывать НЕ из главного потока). */
     fun flush() { writer.submit {}.get() }
@@ -326,6 +364,14 @@ class Store(context: Context) {
                 put(JSONObject().put("id", p.id).put("name", p.name).put("stickers", JSONArray().apply {
                     p.stickers.forEach { s -> put(JSONObject().put("id", s.id).put("file", s.file)) }
                 }))
+            }
+        })
+        o.put("favEmoji", JSONArray(favoriteEmoji))
+        o.put("favStickers", JSONArray(favoriteStickers))
+        o.put("trash", JSONArray().apply {
+            trash.forEach { ti ->
+                put(JSONObject().put("id", ti.id).put("kind", ti.kind.name).put("text", ti.text)
+                    .put("file", ti.file ?: "").put("fname", ti.fileName ?: "").put("ts", ti.ts).put("src", ti.sourceName ?: ""))
             }
         })
         val text = o.toString()
@@ -379,6 +425,19 @@ class Store(context: Context) {
             o.optJSONArray("packs").objects().forEach { p ->
                 packs.add(StickerPack(p.getString("id"), p.optString("name"),
                     p.optJSONArray("stickers").objects().map { Sticker(it.getString("id"), it.getString("file")) }))
+            }
+            favoriteEmoji.addAll(o.optJSONArray("favEmoji").strings())
+            favoriteStickers.addAll(o.optJSONArray("favStickers").strings())
+            o.optJSONArray("trash").objects().forEach { ti ->
+                trash.add(TrashItem(
+                    ti.getString("id"),
+                    runCatching { MsgKind.valueOf(ti.optString("kind", "TEXT")) }.getOrDefault(MsgKind.TEXT),
+                    ti.optString("text"),
+                    ti.optString("file").ifEmpty { null },
+                    ti.optString("fname").ifEmpty { null },
+                    ti.optLong("ts", 0L),
+                    ti.optString("src").ifEmpty { null }
+                ))
             }
         } catch (e: Exception) { Log.e("Store", "load failed", e) }
     }

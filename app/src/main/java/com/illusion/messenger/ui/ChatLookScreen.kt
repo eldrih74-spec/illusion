@@ -125,7 +125,9 @@ private fun ThemeChip(th: IllusionTheme, label: String, selected: Boolean, onCli
                 .border(if (selected) 2.5.dp else 1.dp, if (selected) Color(t.accent) else Color(t.secondary).copy(alpha = 0.25f), RoundedCornerShape(18.dp))
                 .background(Color(th.chatBg)).clickable(onClick = onClick)
         ) {
-            Box(Modifier.fillMaxWidth().height(22.dp).background(Color(th.primary)))
+            Box(Modifier.fillMaxWidth().height(22.dp).background(Color(th.primary)), contentAlignment = Alignment.Center) {
+                if (th.icon != null) Text(th.icon, fontSize = 12.sp)
+            }
             Column(Modifier.padding(7.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Box(Modifier.size(46.dp, 14.dp).clip(RoundedCornerShape(7.dp)).background(Color(th.bubbleIn)))
                 Box(Modifier.align(Alignment.End).size(52.dp, 14.dp).clip(RoundedCornerShape(7.dp)).background(Color(th.bubbleOut)))
