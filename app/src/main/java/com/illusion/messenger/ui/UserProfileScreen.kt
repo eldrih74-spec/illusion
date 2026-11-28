@@ -109,7 +109,7 @@ private fun UserProfileBody(nav: Nav, peerId: String) {
             }
             Column(Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 20.dp),
                 horizontalAlignment = Alignment.CenterHorizontally) {
-                Avatar(name, peerId, 112.dp, online)
+                Avatar(name, peerId, 112.dp, online, fullScreenView = true)
                 Spacer(Modifier.height(12.dp))
                 Text(name + if (peer?.verified == true) " ✔" else "", color = Color.White, fontSize = 23.sp, fontWeight = FontWeight.SemiBold,
                     textAlign = TextAlign.Center, modifier = Modifier.padding(horizontal = 24.dp))

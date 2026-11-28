@@ -1,14 +1,17 @@
 package com.illusion.messenger.ui
 
 import android.graphics.Bitmap
+import android.graphics.Matrix
+import android.graphics.SurfaceTexture
 import android.graphics.pdf.PdfRenderer
+import android.media.MediaPlayer
 import android.os.ParcelFileDescriptor
-import android.widget.MediaController
-import android.widget.VideoView
+import android.view.TextureView
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -30,12 +33,15 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -63,9 +69,11 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.illusion.messenger.i18n.LocalStrings
 import com.illusion.messenger.media.Images
+import com.illusion.messenger.media.PlaybackSpeed
 import com.illusion.messenger.theme.LocalAppTheme
 import com.illusion.messenger.ui.icons.Ic
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -257,16 +265,75 @@ private fun ZoomImage(file: File) {
 
 @Composable
 private fun VideoPlayer(file: File) {
-    var view: VideoView? = null
-    DisposableEffect(file) { onDispose { runCatching { view?.stopPlayback() } } }
-    AndroidView(modifier = Modifier.fillMaxSize(), factory = { c ->
-        VideoView(c).apply {
-            view = this
-            val mc = MediaController(c); mc.setAnchorView(this); setMediaController(mc)
-            setVideoPath(file.absolutePath)
-            setOnPreparedListener { start() }
+    val speed = PlaybackSpeed.value
+    var playing by remember { mutableStateOf(true) }
+    var seeking by remember { mutableStateOf(false) }
+    var progress by remember { mutableFloatStateOf(0f) }
+    var durationMs by remember { mutableLongStateOf(0L) }
+    val player = remember { MediaPlayer() }
+    DisposableEffect(player) { onDispose { runCatching { player.release() } } }
+    LaunchedEffect(player) {
+        while (true) {
+            if (!seeking) runCatching {
+                if (durationMs > 0) progress = player.currentPosition.toFloat() / durationMs
+            }
+            delay(200)
         }
-    })
+    }
+    LaunchedEffect(speed) { runCatching { if (player.isPlaying || durationMs > 0) player.playbackParams = player.playbackParams.setSpeed(speed) } }
+    Box(Modifier.fillMaxSize()) {
+        AndroidView(modifier = Modifier.fillMaxSize().clickable {
+            playing = !playing
+            runCatching { if (playing) player.start() else player.pause() }
+        }, factory = { c ->
+            TextureView(c).apply {
+                val view = this
+                surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+                    override fun onSurfaceTextureAvailable(st: SurfaceTexture, w: Int, h: Int) {
+                        try {
+                            player.setDataSource(file.absolutePath)
+                            player.setSurface(android.view.Surface(st))
+                            player.setOnVideoSizeChangedListener { _, vw, vh -> centerCropVideo(view, vw, vh) }
+                            player.setOnPreparedListener {
+                                durationMs = player.duration.toLong()
+                                player.start()
+                                runCatching { player.playbackParams = player.playbackParams.setSpeed(speed) }
+                            }
+                            player.setOnCompletionListener { playing = false; progress = 0f }
+                            player.prepareAsync()
+                        } catch (e: Exception) { playing = false }
+                    }
+                    override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) {}
+                    override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean = true
+                    override fun onSurfaceTextureUpdated(st: SurfaceTexture) {}
+                }
+            }
+        })
+        if (!playing) Box(
+            Modifier.align(Alignment.Center).size(64.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.45f)),
+            contentAlignment = Alignment.Center
+        ) { Icon(Ic.PlayArrow, null, tint = Color.White, modifier = Modifier.size(40.dp)) }
+        SpeedBadge(speed, modifier = Modifier.align(Alignment.TopEnd).padding(14.dp)) { PlaybackSpeed.cycle() }
+        Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)) {
+            Slider(
+                value = progress.coerceIn(0f, 1f),
+                onValueChange = { seeking = true; progress = it },
+                onValueChangeFinished = {
+                    seeking = false
+                    if (durationMs > 0) runCatching { player.seekTo((progress * durationMs).toInt()) }
+                },
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+    }
+}
+
+private fun centerCropVideo(v: TextureView, vw: Int, vh: Int) {
+    if (vw <= 0 || vh <= 0 || v.width == 0 || v.height == 0) return
+    val viewW = v.width.toFloat()
+    val viewH = v.height.toFloat()
+    val scale = maxOf(viewW / vw, viewH / vh)
+    v.setTransform(Matrix().apply { setScale(vw * scale / viewW, vh * scale / viewH, viewW / 2f, viewH / 2f) })
 }
 
 @Composable

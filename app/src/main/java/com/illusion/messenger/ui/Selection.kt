@@ -1,6 +1,7 @@
 package com.illusion.messenger.ui
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.expandHorizontally
@@ -76,7 +77,7 @@ fun SelectCheck(visible: Boolean, checked: Boolean) {
 fun SelectionTopBar(count: Int, canReply: Boolean, canCopy: Boolean, onClose: () -> Unit, onReply: () -> Unit, onCopy: () -> Unit) {
     val t = LocalAppTheme.current
     val s = LocalStrings.current
-    Surface(color = Color(t.primary), shape = RoundedCornerShape(bottomStart = 22.dp, bottomEnd = 22.dp), shadowElevation = 3.dp) {
+    Surface(color = Color(t.primary), shape = RectangleShape, shadowElevation = 0.dp) {
         Row(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onClose) { Icon(Ic.Close, null, tint = Color.White) }
             Text(s["selected_n"] + ": " + count, color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))

@@ -134,6 +134,7 @@ import com.illusion.messenger.data.MsgKind
 import com.illusion.messenger.data.MsgStatus
 import com.illusion.messenger.i18n.LocalStrings
 import com.illusion.messenger.media.AudioPlayer
+import com.illusion.messenger.media.PlaybackSpeed
 import com.illusion.messenger.media.Images
 import com.illusion.messenger.media.VoiceRecorder
 import com.illusion.messenger.notify.Notifier
@@ -1150,7 +1151,7 @@ fun VoiceBubble(file: File) {
     LaunchedEffect(playing) {
         if (playing) while (true) { progress = AudioPlayer.position(); delay(100) } else progress = 0f
     }
-    Row(Modifier.width(230.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.width(250.dp), verticalAlignment = Alignment.CenterVertically) {
         Box(
             Modifier.size(42.dp).clip(CircleShape).background(Color(t.accent)).clickable { AudioPlayer.toggle(file) },
             contentAlignment = Alignment.Center
@@ -1170,9 +1171,28 @@ fun VoiceBubble(file: File) {
                     )
                 }
             }
-            Text(formatDuration(if (playing) (duration * progress).toLong() else duration), fontSize = 12.sp, color = Color(t.secondary))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(formatDuration(if (playing) (duration * progress).toLong() else duration), fontSize = 12.sp, color = Color(t.secondary), modifier = Modifier.weight(1f))
+                SpeedBadge(AudioPlayer.speed) { AudioPlayer.cycleSpeed() }
+            }
         }
     }
+}
+
+/** Плашка «1x / 1.5x / 2x» для ускорения голосовых и видео-сообщений. */
+@Composable
+fun SpeedBadge(speed: Float, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val t = LocalAppTheme.current
+    val label = when (speed) { 1.5f -> "1.5x"; 2f -> "2x"; else -> "1x" }
+    Text(
+        label, fontSize = 11.sp, fontWeight = FontWeight.SemiBold,
+        color = if (speed > 1f) Color.White else Color(t.secondary),
+        modifier = modifier
+            .clip(RoundedCornerShape(8.dp))
+            .background(if (speed > 1f) Color(t.accent) else Color(t.secondary).copy(alpha = 0.15f))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 7.dp, vertical = 2.dp)
+    )
 }
 
 /** «Кружочек» как в Telegram. */
@@ -1180,6 +1200,7 @@ fun VoiceBubble(file: File) {
 fun VideoCircle(file: File) {
     var playing by remember { mutableStateOf(false) }
     val thumb = remember(file) { Images.videoThumb(file) }
+    val speed = PlaybackSpeed.value
     Box(
         Modifier.size(220.dp).clip(CircleShape).background(Color.Black).clickable { playing = !playing },
         contentAlignment = Alignment.Center
@@ -1187,6 +1208,7 @@ fun VideoCircle(file: File) {
         if (playing) {
             val player = remember { MediaPlayer() }
             DisposableEffect(player) { onDispose { runCatching { player.release() } } }
+            LaunchedEffect(speed) { runCatching { player.playbackParams = player.playbackParams.setSpeed(speed) } }
             AndroidView(modifier = Modifier.fillMaxSize(), factory = { c ->
                 TextureView(c).apply {
                     val view = this
@@ -1199,6 +1221,7 @@ fun VideoCircle(file: File) {
                                 player.setOnCompletionListener { playing = false }
                                 player.prepare()
                                 player.start()
+                                runCatching { player.playbackParams = player.playbackParams.setSpeed(speed) }
                             } catch (e: Exception) { playing = false }
                         }
                         override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) {}
@@ -1207,6 +1230,7 @@ fun VideoCircle(file: File) {
                     }
                 }
             })
+            SpeedBadge(speed, modifier = Modifier.align(Alignment.TopEnd).padding(14.dp)) { PlaybackSpeed.cycle() }
         } else {
             if (thumb != null) Image(thumb, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
             Box(Modifier.size(52.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.45f)), contentAlignment = Alignment.Center) {

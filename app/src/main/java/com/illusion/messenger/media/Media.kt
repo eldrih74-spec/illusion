@@ -174,9 +174,17 @@ class VoiceRecorder(private val ctx: Context) {
 }
 
 /** Один плеер голосовых на всё приложение (как в Telegram — играет одно сообщение). */
+/** Общая скорость для голосовых и видео-сообщений: 1x / 1.5x / 2x, как в Telegram. Одна настройка на всё. */
+object PlaybackSpeed {
+    var value by mutableStateOf(1f)
+        private set
+    fun cycle() { value = when (value) { 1f -> 1.5f; 1.5f -> 2f; else -> 1f } }
+}
+
 object AudioPlayer {
     var current by mutableStateOf<String?>(null)
         private set
+    val speed: Float get() = PlaybackSpeed.value
     private var mp: MediaPlayer? = null
 
     fun toggle(file: File) {
@@ -189,9 +197,20 @@ object AudioPlayer {
             p.setOnCompletionListener { this@AudioPlayer.stop() }
             p.prepare()
             p.start()
+            applySpeed(p)
             mp = p
             current = file.absolutePath
         } catch (e: Exception) { stop() }
+    }
+
+    /** Переключает общую скорость по кругу 1x → 1.5x → 2x → 1x и применяет сразу, если что-то играет. */
+    fun cycleSpeed() {
+        PlaybackSpeed.cycle()
+        mp?.let { applySpeed(it) }
+    }
+
+    private fun applySpeed(p: MediaPlayer) {
+        try { p.playbackParams = p.playbackParams.setSpeed(speed) } catch (e: Exception) {}
     }
 
     fun stop() {

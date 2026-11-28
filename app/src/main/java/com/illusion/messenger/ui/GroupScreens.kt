@@ -114,7 +114,7 @@ fun GroupInfoScreen(nav: Nav, gid: String) {
         LazyColumn(Modifier.fillMaxSize()) {
             item {
                 Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Avatar(g.name, g.id, 64.dp)
+                    Avatar(g.name, g.id, 64.dp, fullScreenView = true)
                     Spacer(Modifier.width(14.dp))
                     OutlinedTextField(name, { name = it.take(40) }, label = { Text(s["group_name"]) }, singleLine = true,
                         modifier = Modifier.weight(1f), enabled = !g.left)

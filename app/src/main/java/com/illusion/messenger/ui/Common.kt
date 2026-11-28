@@ -1,6 +1,7 @@
 package com.illusion.messenger.ui
 
 import com.illusion.messenger.ui.icons.Ic
+import androidx.compose.ui.graphics.RectangleShape
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -49,6 +50,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.runtime.mutableFloatStateOf
 import com.illusion.messenger.data.Avatars
 import com.illusion.messenger.i18n.LocalStrings
 import com.illusion.messenger.theme.LocalAppTheme
@@ -73,7 +81,7 @@ fun TgTopBar(
     actions: @Composable RowScope.() -> Unit = {}
 ) {
     val t = LocalAppTheme.current
-    Surface(color = Color(t.primary), shape = RoundedCornerShape(bottomStart = 22.dp, bottomEnd = 22.dp), shadowElevation = 3.dp) {
+    Surface(color = Color(t.primary), shape = RectangleShape, shadowElevation = 0.dp) {
         Row(
             Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 4.dp),
             verticalAlignment = Alignment.CenterVertically
@@ -114,11 +122,13 @@ fun rememberAnimAvatar(id: String): Avatars.AnimAvatar? {
 }
 
 @Composable
-fun Avatar(name: String, id: String, size: Dp = 52.dp, online: Boolean = false) {
+fun Avatar(name: String, id: String, size: Dp = 52.dp, online: Boolean = false, fullScreenView: Boolean = false) {
     val t = LocalAppTheme.current
-    Box(Modifier.size(size)) {
-        val anim = rememberAnimAvatar(id)
-        val photo = if (anim == null) Avatars.image(id) else null
+    val anim = rememberAnimAvatar(id)
+    val photo = if (anim == null) Avatars.image(id) else null
+    var viewing by remember { mutableStateOf(false) }
+    val canView = fullScreenView && (anim != null || photo != null)
+    Box(Modifier.size(size).then(if (canView) Modifier.clickable { viewing = true } else Modifier)) {
         if (anim != null) {
             val frame by produceState(0, anim) {
                 val d = (1000L / anim.fps).coerceAtLeast(16L)
@@ -134,6 +144,39 @@ fun Avatar(name: String, id: String, size: Dp = 52.dp, online: Boolean = false) 
             Modifier.align(Alignment.BottomEnd).size(size * 0.3f).clip(CircleShape)
                 .background(Color(t.background)).padding(2.dp).clip(CircleShape).background(Color(0xFF4FCE5D))
         )
+    }
+    if (canView && viewing) AvatarViewerDialog(anim, photo) { viewing = false }
+}
+
+/** Полноэкранный просмотр аватарки: приближение пальцами, для видео-аватарки — живая анимация. */
+@Composable
+fun AvatarViewerDialog(anim: Avatars.AnimAvatar?, photo: ImageBitmap?, onDismiss: () -> Unit) {
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        var scale by remember { mutableFloatStateOf(1f) }
+        var ox by remember { mutableFloatStateOf(0f) }
+        var oy by remember { mutableFloatStateOf(0f) }
+        Box(Modifier.fillMaxSize().background(Color.Black)) {
+            val zoomMod = Modifier.fillMaxSize()
+                .pointerInput(Unit) {
+                    detectTransformGestures { _, pan, zoom, _ ->
+                        scale = (scale * zoom).coerceIn(1f, 6f)
+                        if (scale > 1f) { ox += pan.x; oy += pan.y } else { ox = 0f; oy = 0f }
+                    }
+                }
+                .graphicsLayer { scaleX = scale; scaleY = scale; translationX = ox; translationY = oy }
+            if (anim != null) {
+                val frame by produceState(0, anim) {
+                    val d = (1000L / anim.fps).coerceAtLeast(16L)
+                    while (true) { delay(d); value = (value + 1) % anim.frames.size }
+                }
+                Image(anim.frames[frame.coerceIn(0, anim.frames.lastIndex)], null, contentScale = ContentScale.Fit, modifier = zoomMod)
+            } else if (photo != null) {
+                Image(photo, null, contentScale = ContentScale.Fit, modifier = zoomMod)
+            }
+            IconButton(onClick = onDismiss, modifier = Modifier.padding(6.dp)) {
+                Icon(Ic.Close, null, tint = Color.White)
+            }
+        }
     }
 }
 

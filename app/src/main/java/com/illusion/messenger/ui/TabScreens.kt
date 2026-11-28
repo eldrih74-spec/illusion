@@ -32,6 +32,8 @@ import androidx.compose.ui.layout.ContentScale
 import kotlinx.coroutines.delay
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -115,6 +117,7 @@ fun ContactsScreen(nav: Nav) {
 }
 
 // ============================== Профиль ==============================
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun ProfileScreen(nav: Nav) {
     val app = IllusionApp.instance
@@ -169,9 +172,17 @@ fun ProfileScreen(nav: Nav) {
             contentAlignment = Alignment.Center) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Box {
-                    Box(Modifier.clip(CircleShape).clickable(enabled = !avatarBusy) { avatarMenu = true }) {
+                    val myAnim = rememberAnimAvatar(store.myId)
+                    val myPhoto = if (myAnim == null) Avatars.image(store.myId) else null
+                    var viewingAvatar by remember { mutableStateOf(false) }
+                    Box(Modifier.clip(CircleShape).combinedClickable(
+                        enabled = !avatarBusy,
+                        onClick = { avatarMenu = true },
+                        onLongClick = { if (myAnim != null || myPhoto != null) viewingAvatar = true }
+                    )) {
                         Avatar(store.myName, store.myId, 96.dp)
                     }
+                    if (viewingAvatar) AvatarViewerDialog(myAnim, myPhoto) { viewingAvatar = false }
                     // Значок камеры: подсказка, что фото можно сменить
                     Box(
                         Modifier.align(Alignment.BottomEnd).size(30.dp).clip(CircleShape)
