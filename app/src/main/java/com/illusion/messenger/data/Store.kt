@@ -58,7 +58,7 @@ class Store(context: Context) {
 
     init {
         load()
-        seedBundledEmojiPacks()
+        runCatching { seedBundledEmojiPacks() }.onFailure { Log.e("Store", "seedBundledEmojiPacks failed", it) }
         main.post(purgeTask)
     }
 
