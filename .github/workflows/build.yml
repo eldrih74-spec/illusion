@@ -63,8 +63,14 @@ jobs:
           ILLUSION_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: gradle :app:assembleRelease --no-daemon --stacktrace
 
+      - name: Версия из build.gradle.kts
+        id: ver
+        run: |
+          VER=$(grep -oP 'versionName = "\K[^"]+' app/build.gradle.kts)
+          echo "ver=$VER" >> "$GITHUB_OUTPUT"
+
       - name: Переименовать APK
-        run: cp app/build/outputs/apk/release/app-release.apk "Illusion-${GITHUB_REF_NAME//\//-}.apk"
+        run: cp app/build/outputs/apk/release/app-release.apk "Illusion-${{ steps.ver.outputs.ver }}.apk"
 
       - uses: actions/upload-artifact@v4
         with:
@@ -72,25 +78,29 @@ jobs:
           path: Illusion-*.apk
 
       - name: Описание релиза из CHANGELOG
-        if: startsWith(github.ref, 'refs/tags/v')
         run: |
-          VER="${GITHUB_REF_NAME#v}"
+          VER="${{ steps.ver.outputs.ver }}"
           awk -v v="## $VER" '$0==v{f=1;next} /^## /{if(f)exit} f' CHANGELOG.md > notes.md
           [ -s notes.md ] || echo "Версия $VER" > notes.md
 
+      # Публикуется на КАЖДЫЙ push в main (не только по тегу v*), иначе "Проверить обновления"
+      # в приложении всегда сравнивает себя со старым релизом (/releases/latest) и не находит новых версий.
       - name: Опубликовать релиз (в этом репозитории)
-        if: startsWith(github.ref, 'refs/tags/v') && vars.RELEASES_REPO == ''
+        if: vars.RELEASES_REPO == ''
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: v${{ steps.ver.outputs.ver }}
+          name: Illusion ${{ steps.ver.outputs.ver }}
           files: Illusion-*.apk
           body_path: notes.md
 
       - name: Опубликовать релиз (в отдельном публичном репозитории)
-        if: startsWith(github.ref, 'refs/tags/v') && vars.RELEASES_REPO != ''
+        if: vars.RELEASES_REPO != ''
         uses: softprops/action-gh-release@v2
         with:
           repository: ${{ vars.RELEASES_REPO }}
           token: ${{ secrets.RELEASES_TOKEN }}
-          tag_name: ${{ github.ref_name }}
+          tag_name: v${{ steps.ver.outputs.ver }}
+          name: Illusion ${{ steps.ver.outputs.ver }}
           files: Illusion-*.apk
           body_path: notes.md
