@@ -37,6 +37,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.produceState
@@ -53,7 +54,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import android.graphics.BitmapFactory
 import com.illusion.messenger.IllusionApp
 import com.illusion.messenger.i18n.LocalStrings
 import com.illusion.messenger.media.Images
@@ -74,8 +74,9 @@ fun NameBadge(id: String, size: Dp = 18.dp) {
     if (badge.isEmpty) return
     Spacer(Modifier.width(4.dp))
     if (badge.image != null) {
-        val file = themes.badgeImageFile(id)
-        val img = remember(file) { file?.let { f -> BitmapFactory.decodeFile(f.absolutePath)?.asImageBitmap() } }
+        // Без remember(): так же, как Avatars.image() — themes.badgeImage() сам читает badgeVersion[id]
+        // и подписывает эту композицию на изменения, поэтому картинка обновляется сразу после выбора новой.
+        val img = themes.badgeImage(id)
         if (img != null) Image(img, null, contentScale = ContentScale.Crop, modifier = Modifier.size(size).clip(CircleShape))
     } else if (badge.emoji != null) {
         Text(badge.emoji, fontSize = (size.value * 0.82f).sp)
@@ -169,20 +170,23 @@ fun ProfileBackdrop(id: String, modifier: Modifier = Modifier, content: @Composa
         when (bg.mode) {
             "icons" -> if (bg.icon != null) IconPatternBg(bg.icon, Modifier.matchParentSize())
             "image" -> {
-                val file = themes.profileBgImageFile(id)
-                val img = remember(file) { file?.let { f -> BitmapFactory.decodeFile(f.absolutePath)?.asImageBitmap() } }
+                // Без remember(): как Avatars.image() — themes.profileBgImage() сам читает profileBgVersion[id]
+                // и подписывает эту композицию, поэтому картинка обновляется сразу после выбора новой.
+                val img = themes.profileBgImage(id)
                 if (img != null) Image(img, null, contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize())
             }
             "video" -> {
                 val file = themes.profileBgVideoFile(id)
-                if (file != null) LoopingVideoBg(file, Modifier.matchParentSize())
+                // key(): если видео сменили, пока экран открыт, старый TextureView/MediaPlayer пересоздаётся с нуля —
+                // у AndroidView свой factory-блок выполняется один раз и не подхватил бы новый файл сам.
+                if (file != null) key(file.absolutePath) { LoopingVideoBg(file, Modifier.matchParentSize()) }
             }
         }
         content()
     }
 }
 
-/** Узор: выбранный значок повторяется по шапке полупрозрачной сеткой. */
+/** Узор: выбранный значок повторяется по шапке сеткой. Альфа и цвет подобраны, чтобы читаться и на светлой, и на тёмной шапке. */
 @Composable
 private fun IconPatternBg(icon: String, modifier: Modifier = Modifier) {
     Box(modifier) {
@@ -190,7 +194,7 @@ private fun IconPatternBg(icon: String, modifier: Modifier = Modifier) {
             repeat(4) { row ->
                 Row(Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.SpaceEvenly) {
                     repeat(6) { col ->
-                        Text(icon, fontSize = 20.sp, color = Color.White.copy(alpha = 0.18f),
+                        Text(icon, fontSize = 22.sp, color = Color.White.copy(alpha = 0.32f),
                             modifier = Modifier.padding(top = if ((row + col) % 2 == 0) 0.dp else 10.dp))
                     }
                 }
@@ -233,6 +237,71 @@ private fun cropVideoView(v: TextureView, vw: Int, vh: Int) {
     val viewH = v.height.toFloat()
     val scale = maxOf(viewW / vw, viewH / vh)
     v.setTransform(android.graphics.Matrix().apply { setScale(vw * scale / viewW, vh * scale / viewH, viewW / 2f, viewH / 2f) })
+}
+
+/** Готовые значки «отправлено/прочитано» на выбор, плюс можно поставить свой через стандартную сетку эмодзи. */
+val CHECK_ICON_PRESETS = listOf("✓", "✔", "☑", "●", "★", "♥")
+val PENDING_ICON_PRESETS = listOf("🕓", "⏳", "⌛", "…")
+
+/** Диалог выбора значков галочек: отдельно «отправлено», отдельно «ждёт отправки». «Доставлено/прочитано» — тот же значок дважды. */
+@Composable
+fun CheckIconsPickerDialog(onDismiss: () -> Unit) {
+    val themes = IllusionApp.instance.themes
+    val s = LocalStrings.current
+    val t = LocalAppTheme.current
+    var pickingCustomFor by remember { mutableStateOf<String?>(null) }   // "check" | "pending"
+
+    if (pickingCustomFor != null) {
+        EmojiGridDialog(onDismiss = { pickingCustomFor = null }) { emoji ->
+            if (pickingCustomFor == "check") themes.setCheckIcon(emoji) else themes.setPendingIcon(emoji)
+            pickingCustomFor = null
+        }
+        return
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(s["check_icons"]) },
+        text = {
+            Column {
+                Text(s["check_icons_hint"], color = Color(t.secondary), fontSize = 12.sp, modifier = Modifier.padding(bottom = 10.dp))
+
+                Text(s["check_icon_sent"] + " / " + s["check_icon_read"], color = Color(t.text), fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                Spacer(Modifier.height(6.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    CHECK_ICON_PRESETS.forEach { icon ->
+                        IconChoiceChip(icon, selected = themes.checkIcon == icon) { themes.setCheckIcon(icon) }
+                    }
+                    IconChoiceChip("+", selected = themes.checkIcon !in CHECK_ICON_PRESETS) { pickingCustomFor = "check" }
+                }
+
+                Spacer(Modifier.height(16.dp))
+                Text(s["check_icon_pending"], color = Color(t.text), fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                Spacer(Modifier.height(6.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    PENDING_ICON_PRESETS.forEach { icon ->
+                        IconChoiceChip(icon, selected = themes.pendingIcon == icon) { themes.setPendingIcon(icon) }
+                    }
+                    IconChoiceChip("+", selected = themes.pendingIcon !in PENDING_ICON_PRESETS) { pickingCustomFor = "pending" }
+                }
+
+                Spacer(Modifier.height(14.dp))
+                PickerRow(Ic.Restore, s["check_icons_reset"]) { themes.resetCheckIcons() }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text(s["close"]) } }
+    )
+}
+
+@Composable
+private fun IconChoiceChip(icon: String, selected: Boolean, onClick: () -> Unit) {
+    val t = LocalAppTheme.current
+    Box(
+        Modifier.size(40.dp).clip(CircleShape)
+            .background(if (selected) Color(t.accent) else Color(t.secondary).copy(alpha = 0.15f))
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) { Text(icon, fontSize = 18.sp, color = if (selected) Color.White else Color(t.text)) }
 }
 
 /** Диалог выбора фона профиля: как в теме, значками, своей картинкой или своим видео. */

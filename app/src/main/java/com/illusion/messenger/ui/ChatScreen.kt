@@ -1099,9 +1099,10 @@ private fun MetaRow(m: ChatMessage, pill: Boolean) {
         if (m.edited) Text(s["edited"] + " ", fontSize = 11.sp, color = color)
         Text(formatTime(m.ts), fontSize = 11.sp, color = color)
         if (m.outgoing) {
+            val themes = IllusionApp.instance.themes
             Spacer(Modifier.width(3.dp))
             Text(
-                when (m.status) { MsgStatus.PENDING -> "🕓"; MsgStatus.SENT -> "✓"; else -> "✓✓" },
+                when (m.status) { MsgStatus.PENDING -> themes.pendingIcon; MsgStatus.SENT -> themes.checkIcon; else -> themes.checkIcon + themes.checkIcon },
                 fontSize = 11.sp,
                 color = if (pill) Color.White else if (m.status >= MsgStatus.READ) Color(t.accent) else Color(t.secondary)
             )

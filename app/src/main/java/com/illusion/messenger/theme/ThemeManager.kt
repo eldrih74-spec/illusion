@@ -17,6 +17,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import android.graphics.BitmapFactory
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -196,15 +199,34 @@ class ThemeManager(context: Context) {
     }
     private val badgeDir = File(dir, "badges").apply { mkdirs() }
     val badges = mutableStateMapOf<String, NameBadge>()
+    /** Растёт при каждом изменении значка данного id — как Avatars.version, заставляет картинку перечитаться без remember(). */
+    val badgeVersion = mutableStateMapOf<String, Int>()
+    private val badgeImageCache = java.util.concurrent.ConcurrentHashMap<String, ImageBitmap>()
 
     private fun safeId(id: String) = id.replace(Regex("[^A-Za-z0-9_-]"), "_").take(60)
+    private fun bumpBadge(id: String) { badgeVersion[id] = (badgeVersion[id] ?: 0) + 1 }
 
     fun badgeFor(id: String): NameBadge = badges[id] ?: NameBadge()
-    fun badgeImageFile(id: String): File? = badges[id]?.image?.let { File(badgeDir, it) }?.takeIf { it.exists() }
+
+    /** Картинка значка. Вызывать внутри композиции: чтение badgeVersion[id] подписывает экран на изменения — так же, как Avatars.image(). */
+    fun badgeImage(id: String): ImageBitmap? {
+        val v = badgeVersion[id] ?: 0
+        val key = "$id:$v"
+        badgeImageCache[key]?.let { return it }
+        val name = badges[id]?.image ?: return null
+        val f = File(badgeDir, name)
+        if (!f.exists()) return null
+        val bmp = BitmapFactory.decodeFile(f.absolutePath) ?: return null
+        return bmp.asImageBitmap().also { img ->
+            badgeImageCache.keys.filter { it.startsWith("$id:") }.forEach { badgeImageCache.remove(it) }
+            badgeImageCache[key] = img
+        }
+    }
 
     fun setBadgeEmoji(id: String, emoji: String) {
         badges[id]?.image?.let { File(badgeDir, it).delete() }
         badges[id] = NameBadge(emoji = emoji)
+        bumpBadge(id)
         persistBadges()
     }
 
@@ -213,12 +235,14 @@ class ThemeManager(context: Context) {
         val n = "badge_${safeId(id)}_${System.currentTimeMillis()}.png"
         File(badgeDir, n).writeBytes(bytes)
         badges[id] = NameBadge(image = n)
+        bumpBadge(id)
         persistBadges()
     }
 
     fun clearBadge(id: String) {
         badges[id]?.image?.let { File(badgeDir, it).delete() }
         badges.remove(id)
+        bumpBadge(id)
         persistBadges()
     }
 
@@ -247,10 +271,29 @@ class ThemeManager(context: Context) {
     }
     private val bgDir = File(dir, "profile_bg").apply { mkdirs() }
     val profileBgs = mutableStateMapOf<String, ProfileBg>()
+    /** Растёт при каждом изменении фона данного id — как Avatars.version, заставляет картинку перечитаться без remember(). */
+    val profileBgVersion = mutableStateMapOf<String, Int>()
+    private val profileBgImageCache = java.util.concurrent.ConcurrentHashMap<String, ImageBitmap>()
+
+    private fun bumpProfileBg(id: String) { profileBgVersion[id] = (profileBgVersion[id] ?: 0) + 1 }
 
     fun profileBgFor(id: String): ProfileBg = profileBgs[id] ?: ProfileBg()
-    fun profileBgImageFile(id: String): File? = profileBgs[id]?.image?.let { File(bgDir, it) }?.takeIf { it.exists() }
     fun profileBgVideoFile(id: String): File? = profileBgs[id]?.video?.let { File(bgDir, it) }?.takeIf { it.exists() }
+
+    /** Картинка фона профиля. Вызывать внутри композиции: чтение profileBgVersion[id] подписывает экран на изменения. */
+    fun profileBgImage(id: String): ImageBitmap? {
+        val v = profileBgVersion[id] ?: 0
+        val key = "$id:$v"
+        profileBgImageCache[key]?.let { return it }
+        val name = profileBgs[id]?.image ?: return null
+        val f = File(bgDir, name)
+        if (!f.exists()) return null
+        val bmp = BitmapFactory.decodeFile(f.absolutePath) ?: return null
+        return bmp.asImageBitmap().also { img ->
+            profileBgImageCache.keys.filter { it.startsWith("$id:") }.forEach { profileBgImageCache.remove(it) }
+            profileBgImageCache[key] = img
+        }
+    }
 
     private fun clearProfileBgFiles(id: String) {
         val cur = profileBgs[id] ?: return
@@ -261,6 +304,7 @@ class ThemeManager(context: Context) {
     fun setProfileBgIcon(id: String, icon: String) {
         clearProfileBgFiles(id)
         profileBgs[id] = ProfileBg(mode = "icons", icon = icon)
+        bumpProfileBg(id)
         persistProfileBgs()
     }
 
@@ -269,6 +313,7 @@ class ThemeManager(context: Context) {
         val n = "pbgimg_${safeId(id)}_${System.currentTimeMillis()}.jpg"
         File(bgDir, n).writeBytes(bytes)
         profileBgs[id] = ProfileBg(mode = "image", image = n)
+        bumpProfileBg(id)
         persistProfileBgs()
     }
 
@@ -277,12 +322,14 @@ class ThemeManager(context: Context) {
         val n = "pbgvid_${safeId(id)}_${System.currentTimeMillis()}.mp4"
         File(bgDir, n).writeBytes(bytes)
         profileBgs[id] = ProfileBg(mode = "video", video = n)
+        bumpProfileBg(id)
         persistProfileBgs()
     }
 
     fun clearProfileBg(id: String) {
         clearProfileBgFiles(id)
         profileBgs.remove(id)
+        bumpProfileBg(id)
         persistProfileBgs()
     }
 
@@ -306,6 +353,20 @@ class ThemeManager(context: Context) {
                 if (mode != "default") profileBgs[id] = ProfileBg(mode, icon, image, video)
             }
         }
+    }
+
+    // ---------- Значки галочек доставки ----------
+    /** Один символ для «отправлено» (✓), повторяется дважды для «доставлено/прочитано». «Ждёт отправки» — свой значок. */
+    var checkIcon by mutableStateOf(prefs.getString("check_icon", null) ?: "✓")
+        private set
+    var pendingIcon by mutableStateOf(prefs.getString("pending_icon", null) ?: "🕓")
+        private set
+
+    fun setCheckIcon(v: String) { checkIcon = v; prefs.edit().putString("check_icon", v).apply() }
+    fun setPendingIcon(v: String) { pendingIcon = v; prefs.edit().putString("pending_icon", v).apply() }
+    fun resetCheckIcons() {
+        checkIcon = "✓"; pendingIcon = "🕓"
+        prefs.edit().remove("check_icon").remove("pending_icon").apply()
     }
 
     init { load(); loadLooks(); loadBadges(); loadProfileBgs() }

@@ -89,6 +89,7 @@ fun SettingsScreen(nav: Nav) {
     val scope = rememberCoroutineScope()
     var name by remember { mutableStateOf(store.myName) }
     var checking by remember { mutableStateOf(false) }
+    var showCheckIcons by remember { mutableStateOf(false) }
     var update by remember { mutableStateOf<UpdateResult.Available?>(null) }
     var downloading by remember { mutableStateOf(false) }
     var downloadProgress by remember { mutableFloatStateOf(0f) }
@@ -193,6 +194,7 @@ fun SettingsScreen(nav: Nav) {
             SectionHeader(s["emoji_stickers"])
             SettingsItem(Ic.EmojiEmotions, s["my_emoji"], "${store.emojis.size}") { nav.go(Screen.EmojiManager) }
             SettingsItem(Ic.Collections, s["stickers"], "${store.packs.size}") { nav.go(Screen.StickerManager) }
+            SettingsItem(Ic.Check, s["check_icons"], app.themes.checkIcon + " " + app.themes.checkIcon) { showCheckIcons = true }
 
             SectionHeader(s["privacy"])
             SettingsItem(Ic.Password, s["pin_code"], if (app.lock.enabled) s["pin_on"] else s["pin_off"]) { pinDialog = true }
@@ -261,6 +263,7 @@ fun SettingsScreen(nav: Nav) {
     }
 
     if (pinDialog) PinDialog { pinDialog = false }
+    if (showCheckIcons) CheckIconsPickerDialog(onDismiss = { showCheckIcons = false })
 
     val mode = backupMode
     val uri = backupUri

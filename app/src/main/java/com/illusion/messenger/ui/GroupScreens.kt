@@ -17,6 +17,7 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -115,14 +116,23 @@ fun GroupInfoScreen(nav: Nav, gid: String) {
         TgTopBar(s["group_info"], subtitle = s["members_count"] + ": " + g.members.size, onBack = { nav.back() })
         LazyColumn(Modifier.fillMaxSize()) {
             item {
-                Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Avatar(g.name, g.id, 64.dp, fullScreenView = true)
-                    NameBadge(g.id, 18.dp)
-                    Spacer(Modifier.width(14.dp))
-                    OutlinedTextField(name, { name = it.take(40) }, label = { Text(s["group_name"]) }, singleLine = true,
-                        modifier = Modifier.weight(1f), enabled = !g.left)
-                    if (!g.left && name.isNotBlank() && name != g.name)
-                        IconButton(onClick = { node.renameGroup(gid, name.trim()) }) { Icon(Ic.Check, null, tint = Color(t.accent)) }
+                // Шапка с цветным фоном — как в профиле собеседника: сюда и рисуется выбранный фон (значками/картинкой/видео).
+                ProfileBackdrop(g.id, Modifier.fillMaxWidth()) {
+                    Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Avatar(g.name, g.id, 64.dp, fullScreenView = true)
+                        NameBadge(g.id, 18.dp)
+                        Spacer(Modifier.width(14.dp))
+                        OutlinedTextField(name, { name = it.take(40) }, label = { Text(s["group_name"]) }, singleLine = true,
+                            modifier = Modifier.weight(1f), enabled = !g.left,
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedTextColor = Color.White, unfocusedTextColor = Color.White,
+                                focusedLabelColor = Color.White, unfocusedLabelColor = Color.White.copy(alpha = 0.8f),
+                                focusedBorderColor = Color.White, unfocusedBorderColor = Color.White.copy(alpha = 0.6f),
+                                cursorColor = Color.White
+                            ))
+                        if (!g.left && name.isNotBlank() && name != g.name)
+                            IconButton(onClick = { node.renameGroup(gid, name.trim()) }) { Icon(Ic.Check, null, tint = Color.White) }
+                    }
                 }
                 if (g.left) Text(s["group_left"], color = Color(0xFFE53935), modifier = Modifier.padding(horizontal = 16.dp))
                 SectionHeader(s["members"])
