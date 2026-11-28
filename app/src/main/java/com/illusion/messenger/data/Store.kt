@@ -22,6 +22,7 @@ class Store(context: Context) {
     private val writer = Executors.newSingleThreadExecutor()
     private val dbFile = File(context.filesDir, "data.json")
     val mediaDir = File(context.filesDir, "media").apply { mkdirs() }
+    private val appCtx = context.applicationContext
 
     /** true во время восстановления из бэкапа — запись на диск запрещена. */
     @Volatile var frozen = false
@@ -57,6 +58,7 @@ class Store(context: Context) {
 
     init {
         load()
+        seedBundledEmojiPacks()
         main.post(purgeTask)
     }
 
@@ -258,6 +260,34 @@ class Store(context: Context) {
         ui { if (emojis.none { it.code == code }) { emojis.add(CustomEmoji(code, f)); save() } }
     }
     fun removeEmoji(code: String) = ui { emojis.removeAll { it.code == code }; save() }
+
+    /**
+     * Разовый импорт готового набора анимированных смайликов из assets/emoji_pack/
+     * (91 шт., источник — паки emoji.gg: Gojo, Alpha Signals, Simple Expression Pack, Peachy Emojis/goma).
+     * Выполняется один раз (флаг в prefs), ничего не перезатирает, если смайлик с таким кодом уже есть
+     * (например, пользователь успел создать свой с тем же кодом).
+     */
+    private fun seedBundledEmojiPacks() {
+        val flag = "seeded_emoji_pack_v1"
+        if (prefs.getBoolean(flag, false)) return
+        val names = runCatching { appCtx.assets.list("emoji_pack")?.toList() }.getOrNull() ?: emptyList()
+        if (names.isEmpty()) { prefs.edit().putBoolean(flag, true).apply(); return }
+        val existing = emojis.toList().map { it.code }.toHashSet()
+        val added = mutableListOf<CustomEmoji>()
+        for (name in names) {
+            val code = name.substringBeforeLast('.')
+            val ext = name.substringAfterLast('.', "png")
+            if (code.isBlank() || code in existing) continue
+            val bytes = runCatching { appCtx.assets.open("emoji_pack/$name").use { it.readBytes() } }.getOrNull() ?: continue
+            val file = saveMedia(bytes, ext)
+            added += CustomEmoji(code, file)
+            existing += code
+        }
+        ui {
+            if (added.isNotEmpty()) { emojis.addAll(added); save() }
+            prefs.edit().putBoolean(flag, true).apply()
+        }
+    }
 
     // ---------- Стикеры ----------
     fun createPack(name: String): String {

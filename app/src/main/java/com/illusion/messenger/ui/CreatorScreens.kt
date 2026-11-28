@@ -269,9 +269,9 @@ fun EmojiManagerScreen(nav: Nav) {
             Text(s["no_emoji"], color = Color(t.secondary))
         } else LazyVerticalGrid(GridCells.Adaptive(96.dp), Modifier.fillMaxSize().padding(8.dp)) {
             gridItems(store.emojis.toList(), key = { it.code }) { e ->
-                val img = remember(e.file) { Images.load(store.media(e.file), 128) }
+                val mediaFile = remember(e.file) { store.media(e.file) }
                 Column(Modifier.padding(6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    if (img != null) Image(img, e.code, Modifier.size(56.dp))
+                    if (mediaFile.exists()) StickerImage(mediaFile, Modifier.size(56.dp), 128)
                     Text(":${e.code}:", fontSize = 11.sp, color = Color(t.text), maxLines = 1)
                     IconButton(onClick = { store.removeEmoji(e.code) }) { Icon(Ic.Delete, null, tint = Color(t.secondary)) }
                 }

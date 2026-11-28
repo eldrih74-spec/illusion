@@ -10,6 +10,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -73,13 +74,20 @@ fun NameBadge(id: String, size: Dp = 18.dp) {
     val badge = themes.badgeFor(id)
     if (badge.isEmpty) return
     Spacer(Modifier.width(4.dp))
-    if (badge.image != null) {
-        // Без remember(): так же, как Avatars.image() — themes.badgeImage() сам читает badgeVersion[id]
-        // и подписывает эту композицию на изменения, поэтому картинка обновляется сразу после выбора новой.
-        val img = themes.badgeImage(id)
-        if (img != null) Image(img, null, contentScale = ContentScale.Crop, modifier = Modifier.size(size).clip(CircleShape))
-    } else if (badge.emoji != null) {
-        Text(badge.emoji, fontSize = (size.value * 0.82f).sp)
+    // Видимый «чип»-фон под значком: белый кружок с лёгкой тенью/рамкой — значок виден на любом фоне
+    // (на цветной шапке, на тёмной теме, на любом цвете текста), а не только когда повезёт с контрастом.
+    Box(
+        Modifier.size(size).clip(CircleShape).background(Color.White).border(0.5.dp, Color.Black.copy(alpha = 0.12f), CircleShape),
+        contentAlignment = Alignment.Center
+    ) {
+        if (badge.image != null) {
+            // Без remember(): так же, как Avatars.image() — themes.badgeImage() сам читает badgeVersion[id]
+            // и подписывает эту композицию на изменения, поэтому картинка обновляется сразу после выбора новой.
+            val img = themes.badgeImage(id)
+            if (img != null) Image(img, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize().clip(CircleShape))
+        } else if (badge.emoji != null) {
+            Text(badge.emoji, fontSize = (size.value * 0.68f).sp)
+        }
     }
 }
 
@@ -186,15 +194,18 @@ fun ProfileBackdrop(id: String, modifier: Modifier = Modifier, content: @Composa
     }
 }
 
-/** Узор: выбранный значок повторяется по шапке сеткой. Альфа и цвет подобраны, чтобы читаться и на светлой, и на тёмной шапке. */
+/** Узор: выбранный значок повторяется по шапке сеткой. Тёмный полупрозрачный слой-скрим гарантирует контраст
+ *  независимо от цвета шапки (primary может быть почти любым, в т.ч. очень светлым), сам значок рисуется
+ *  поверх него белым с высокой альфой — видно всегда, а не только на удачно подобранных темах. */
 @Composable
 private fun IconPatternBg(icon: String, modifier: Modifier = Modifier) {
     Box(modifier) {
+        Box(Modifier.matchParentSize().background(Color.Black.copy(alpha = 0.10f)))
         Column(Modifier.fillMaxSize()) {
             repeat(4) { row ->
                 Row(Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.SpaceEvenly) {
                     repeat(6) { col ->
-                        Text(icon, fontSize = 22.sp, color = Color.White.copy(alpha = 0.32f),
+                        Text(icon, fontSize = 24.sp, color = Color.White.copy(alpha = 0.55f),
                             modifier = Modifier.padding(top = if ((row + col) % 2 == 0) 0.dp else 10.dp))
                     }
                 }

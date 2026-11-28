@@ -1141,8 +1141,8 @@ fun EmojiText(text: String, color: Color, fontSize: TextUnit = 16.sp) {
         InlineTextContent(Placeholder(sz, sz, PlaceholderVerticalAlign.Center)) {
             if (id.startsWith("c:")) {
                 val code = id.removePrefix("c:")
-                val img = remember(code) { emojiMap[code]?.let { Images.load(store.media(it.file), 128) } }
-                if (img != null) Image(img, code, Modifier.fillMaxSize())
+                val mediaFile = remember(code) { emojiMap[code]?.let { store.media(it.file) } }
+                if (mediaFile != null && mediaFile.exists()) StickerImage(mediaFile, Modifier.fillMaxSize(), 128)
             } else {
                 val e = NotoEmoji.ALL.firstOrNull { it.cp == id.removePrefix("n:") }
                 val img = remember(id, NotoEmoji.own) { e?.let { NotoEmoji.static(it.cp) } }
@@ -1165,8 +1165,8 @@ fun BigEmojiRow(tokens: List<String>) {
             else {
                 val code = tok.trim(':')
                 val e = store.emojis.firstOrNull { it.code == code }
-                val img = remember(code, e?.file) { e?.let { Images.load(store.media(it.file), 256) } }
-                if (img != null) Image(img, code, Modifier.size(size)) else Text(tok, fontSize = 40.sp)
+                val mediaFile = remember(code, e?.file) { e?.let { store.media(it.file) } }
+                if (mediaFile != null && mediaFile.exists()) StickerImage(mediaFile, Modifier.size(size), 256) else Text(tok, fontSize = 40.sp)
             }
         }
     }
@@ -1332,13 +1332,13 @@ fun EmojiStickerPanel(
             1 -> LazyVerticalGrid(GridCells.Adaptive(56.dp), Modifier.fillMaxSize().padding(4.dp)) {
                 item { AddTile(56.dp, onCreateEmoji) }
                 gridItems(store.emojis.toList(), key = { it.code }) { e ->
-                    val img = remember(e.file) { Images.load(store.media(e.file), 128) }
+                    val animatedFile = remember(e.file) { store.media(e.file) }
                     Column(
                         Modifier.combinedClickable(onClick = { onEmoji(":${e.code}: ") }, onLongClick = { toggleFavEmoji(":${e.code}:") })
                             .padding(4.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        if (img != null) Image(img, e.code, Modifier.size(36.dp))
+                        if (animatedFile.exists()) StickerImage(animatedFile, Modifier.size(36.dp), 128)
                         Text(e.code, fontSize = 9.sp, color = Color(t.secondary), maxLines = 1)
                     }
                 }
