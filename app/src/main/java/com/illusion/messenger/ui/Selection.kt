@@ -53,6 +53,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import com.illusion.messenger.IllusionApp
+import com.illusion.messenger.data.TRASH_ID
 import com.illusion.messenger.i18n.LocalStrings
 import com.illusion.messenger.theme.LocalAppTheme
 import com.illusion.messenger.ui.icons.Ic

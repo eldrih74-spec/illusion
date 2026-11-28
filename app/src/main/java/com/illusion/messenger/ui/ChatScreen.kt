@@ -133,6 +133,7 @@ import com.illusion.messenger.IllusionApp
 import com.illusion.messenger.data.ChatMessage
 import com.illusion.messenger.data.MsgKind
 import com.illusion.messenger.data.MsgStatus
+import com.illusion.messenger.data.TRASH_ID
 import com.illusion.messenger.i18n.LocalStrings
 import com.illusion.messenger.media.AudioPlayer
 import com.illusion.messenger.media.PlaybackSpeed

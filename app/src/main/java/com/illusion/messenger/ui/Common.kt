@@ -292,7 +292,7 @@ private fun hexOf(h: Float, s: Float, v: Float) = String.format("%06X", Color.hs
  * Касание или перетаскивание пальцем в любой точке круга сразу меняют цвет.
  */
 @Composable
-private fun ColorWheel(hue: Float, sat: Float, onPick: (Float, Float) -> Unit, size: Dp = 220.dp) {
+private fun ColorWheel(hue: Float, sat: Float, size: Dp = 220.dp, onPick: (Float, Float) -> Unit) {
     val density = LocalDensity.current
     val bitmap = remember { buildHueSatWheel(160) }
     var layoutSize by remember { mutableStateOf(IntSize.Zero) }
