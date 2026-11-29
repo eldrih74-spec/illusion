@@ -20,20 +20,30 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.unit.dp
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.core.animation.doOnEnd
 import androidx.core.content.ContextCompat
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.core.view.WindowCompat
+import com.illusion.messenger.update.UpdateChecker
+import com.illusion.messenger.update.UpdateResult
+import kotlinx.coroutines.launch
 import com.illusion.messenger.IllusionApp
 import com.illusion.messenger.call.CallState
 import com.illusion.messenger.i18n.LocalStrings
@@ -127,6 +137,23 @@ class MainActivity : ComponentActivity() {
             val nav = app.nav
             val lock = app.lock
             val calls = app.calls
+            val ctx = LocalContext.current
+            val updateScope = rememberCoroutineScope()
+            // Отдельный от настроек баннер "Доступно обновление": тихая фоновая проверка не чаще раза
+            // в несколько часов, и если найдена версия новее текущей (и пользователь ещё не закрывал
+            // баннер именно для неё) — показываем красивую карточку поверх всего интерфейса.
+            var updateAvailable by remember { mutableStateOf<UpdateResult.Available?>(null) }
+            LaunchedEffect(Unit) {
+                if (UpdateChecker.shouldAutoCheck(ctx)) {
+                    updateScope.launch {
+                        val r = UpdateChecker.check()
+                        UpdateChecker.markChecked(ctx)
+                        if (r is UpdateResult.Available && r.version != UpdateChecker.dismissedVersion(ctx)) {
+                            updateAvailable = r
+                        }
+                    }
+                }
+            }
 
             val barTheme = when (val tp = nav.top) {
                 is Screen.Chat -> app.themes.themeFor(tp.peerId)
@@ -221,6 +248,16 @@ class MainActivity : ComponentActivity() {
                         if (seasonalGlobal != null) SeasonalParticles(
                             seasonalGlobal, modifier = Modifier.fillMaxSize(), count = 16, alpha = 0.45f
                         )
+                        // Баннер "Доступно обновление" — поверх всего, у самого верха экрана, с плавным
+                        // появлением/скрытием. Независим от ручной проверки в Настройках.
+                        AnimatedVisibility(
+                            visible = updateAvailable != null,
+                            modifier = Modifier.align(Alignment.TopCenter).padding(top = 8.dp),
+                            enter = fadeIn() + slideInVertically { -it },
+                            exit = fadeOut() + slideOutVertically { -it }
+                        ) {
+                            updateAvailable?.let { u -> UpdateBanner(u, theme) { updateAvailable = null } }
+                        }
                     }
                 }
             }

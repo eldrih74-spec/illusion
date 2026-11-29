@@ -469,6 +469,10 @@ object BaseStrings {
         "update_download_failed" to "Не удалось скачать: откройте страницу релиза и скачайте APK вручную",
         "open_release_page" to "Открыть страницу релиза",
         "install_permission_hint" to "Разрешите установку из этого источника в появившемся окне Android",
+        "update_banner_title" to "✨ Доступно обновление",
+        "update_banner_text" to "Вышла версия %s — обновите приложение, чтобы получить новые функции и исправления.",
+        "update_now" to "Обновить",
+        "not_now" to "Не сейчас",
     )
     val en: Map<String, String> = linkedMapOf(
         "relay" to "Help deliver group messages",
@@ -929,6 +933,10 @@ object BaseStrings {
         "update_download_failed" to "Could not download: open the release page and get the APK manually",
         "open_release_page" to "Open release page",
         "install_permission_hint" to "Allow installing from this source in the Android prompt that appears",
+        "update_banner_title" to "✨ Update available",
+        "update_banner_text" to "Version %s is out — update to get the latest features and fixes.",
+        "update_now" to "Update",
+        "not_now" to "Not now",
     )
 }
 

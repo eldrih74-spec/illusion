@@ -67,6 +67,27 @@ object UpdateChecker {
         return false
     }
 
+    private const val PREFS = "illusion_update"
+    private const val CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000L // не чаще раза в 6 часов, чтобы не долбить GitHub API при каждом запуске
+
+    /** Версия, для которой пользователь уже закрыл баннер "Доступно обновление" — больше не показываем его повторно для этой же версии. */
+    fun dismissedVersion(ctx: Context): String? =
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("dismissed", null)
+
+    fun dismiss(ctx: Context, version: String) {
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString("dismissed", version).apply()
+    }
+
+    /** Пора ли сделать автоматическую фоновую проверку обновлений (не чаще, чем раз в CHECK_INTERVAL_MS). */
+    fun shouldAutoCheck(ctx: Context): Boolean {
+        val last = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getLong("last_check", 0L)
+        return System.currentTimeMillis() - last > CHECK_INTERVAL_MS
+    }
+
+    fun markChecked(ctx: Context) {
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putLong("last_check", System.currentTimeMillis()).apply()
+    }
+
     /** Скачивает .apk в кэш приложения, сообщая прогресс 0f..1f. null — ошибка сети или сервера. */
     suspend fun downloadApk(ctx: Context, url: String, onProgress: (Float) -> Unit): File? = withContext(Dispatchers.IO) {
         try {
