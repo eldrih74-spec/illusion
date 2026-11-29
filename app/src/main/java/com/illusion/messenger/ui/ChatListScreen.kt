@@ -89,11 +89,6 @@ fun ChatListScreen(nav: Nav) {
     var selectedFolder by remember { mutableStateOf<String?>(null) }
     var chatActionFor by remember { mutableStateOf<ChatItem?>(null) }
     var folderPickFor by remember { mutableStateOf<ChatItem?>(null) }
-    var manageFolders by remember { mutableStateOf(false) }
-    var newFolderName by remember { mutableStateOf("") }
-    var renameFolder by remember { mutableStateOf<ChatFolder?>(null) }
-    var renameText by remember { mutableStateOf("") }
-    var topMenu by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { while (true) { delay(1000); now = System.currentTimeMillis() } }
 
     val peerItems = store.peers
@@ -126,13 +121,8 @@ fun ChatListScreen(nav: Nav) {
                         IconButton(onClick = { searching = !searching; if (!searching) query = "" }) {
                             Icon(if (searching) Ic.Close else Ic.Search, null, tint = Color.White)
                         }
-                        Box {
-                            IconButton(onClick = { topMenu = true }) { Icon(Ic.MoreVert, null, tint = Color.White) }
-                            DropdownMenu(expanded = topMenu, onDismissRequest = { topMenu = false }) {
-                                DropdownMenuItem(text = { Text(s["chat_folders"]) }, leadingIcon = { Icon(Ic.Collections, null) },
-                                    onClick = { topMenu = false; manageFolders = true })
-                            }
-                        }
+                        // Управление папками теперь доступно только из меню настроек (SettingsScreens.kt) —
+                        // пункт "Папки чатов" убран отсюда, поэтому отдельное меню (⋮) на главном экране не нужно.
                     }
                 )
             }
@@ -298,11 +288,29 @@ fun ChatListScreen(nav: Nav) {
             confirmButton = { TextButton(onClick = { folderPickFor = null }) { Text(s["close"]) } }
         )
     }
+}
 
-    // Управление папками: включение/выключение всей функции, выбор активной папки для фильтра списка чатов,
-    // переименование, удаление, создание новой — всё теперь в одном месте, открывается из меню (⋮) шапки.
-    if (manageFolders) AlertDialog(
-        onDismissRequest = { manageFolders = false },
+/**
+ * Диалог управления папками чатов (Telegram-style): включение/выключение всей функции,
+ * выбор активной папки (если вызван с onSelectFolder — из списка чатов), переименование,
+ * удаление, создание новой. Используется и из меню (⋮) списка чатов, и из меню настроек —
+ * из настроек передаём onSelectFolder = null, т.к. там нет списка чатов для фильтрации.
+ */
+@Composable
+fun FolderManagementDialog(
+    selectedFolder: String?,
+    onSelectFolder: ((String?) -> Unit)?,
+    onDismiss: () -> Unit
+) {
+    val s = LocalStrings.current
+    val t = LocalAppTheme.current
+    val store = IllusionApp.instance.store
+    var newFolderName by remember { mutableStateOf("") }
+    var renameFolder by remember { mutableStateOf<ChatFolder?>(null) }
+    var renameText by remember { mutableStateOf("") }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
         title = { Text(s["chat_folders"]) },
         text = {
             Column {
@@ -312,19 +320,24 @@ fun ChatListScreen(nav: Nav) {
                 }
                 if (store.foldersEnabled) {
                     HorizontalDivider()
-                    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp).clickable { selectedFolder = null; manageFolders = false },
-                        verticalAlignment = Alignment.CenterVertically) {
-                        Text(s["folders_all"], color = if (selectedFolder == null) Color(t.accent) else Color(t.text),
-                            fontWeight = if (selectedFolder == null) FontWeight.SemiBold else FontWeight.Normal, modifier = Modifier.weight(1f))
-                        if (selectedFolder == null) Icon(Ic.Check, null, tint = Color(t.accent), modifier = Modifier.size(18.dp))
+                    if (onSelectFolder != null) {
+                        Row(Modifier.fillMaxWidth().padding(vertical = 4.dp).clickable { onSelectFolder(null); onDismiss() },
+                            verticalAlignment = Alignment.CenterVertically) {
+                            Text(s["folders_all"], color = if (selectedFolder == null) Color(t.accent) else Color(t.text),
+                                fontWeight = if (selectedFolder == null) FontWeight.SemiBold else FontWeight.Normal, modifier = Modifier.weight(1f))
+                            if (selectedFolder == null) Icon(Ic.Check, null, tint = Color(t.accent), modifier = Modifier.size(18.dp))
+                        }
                     }
                     store.folders.forEach { f ->
-                        Row(Modifier.fillMaxWidth().padding(vertical = 4.dp).clickable { selectedFolder = f.id; manageFolders = false },
-                            verticalAlignment = Alignment.CenterVertically) {
+                        Row(
+                            Modifier.fillMaxWidth().padding(vertical = 4.dp)
+                                .let { base -> if (onSelectFolder != null) base.clickable { onSelectFolder(f.id); onDismiss() } else base },
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
                             Text(f.icon + " " + f.name, color = if (selectedFolder == f.id) Color(t.accent) else Color(t.text),
                                 fontWeight = if (selectedFolder == f.id) FontWeight.SemiBold else FontWeight.Normal, modifier = Modifier.weight(1f))
                             IconButton(onClick = { renameFolder = f; renameText = f.name }) { Icon(Ic.Edit, null, tint = Color(t.secondary)) }
-                            IconButton(onClick = { store.deleteFolder(f.id); if (selectedFolder == f.id) selectedFolder = null }) {
+                            IconButton(onClick = { store.deleteFolder(f.id); if (selectedFolder == f.id) onSelectFolder?.invoke(null) }) {
                                 Icon(Ic.Delete, null, tint = Color(0xFFE53935))
                             }
                         }
@@ -342,10 +355,10 @@ fun ChatListScreen(nav: Nav) {
                 }
             }
         },
-        confirmButton = { TextButton(onClick = { manageFolders = false }) { Text(s["close"]) } }
+        confirmButton = { TextButton(onClick = onDismiss) { Text(s["close"]) } }
     )
 
-    // Переименование одной папки (открывается долгим нажатием на вкладку или через список управления).
+    // Переименование одной папки (открывается через карандаш в списке управления).
     renameFolder?.let { f ->
         AlertDialog(
             onDismissRequest = { renameFolder = null },

@@ -92,6 +92,7 @@ fun SettingsScreen(nav: Nav) {
     val t = LocalAppTheme.current
     val ctx = LocalContext.current
     var name by remember { mutableStateOf(store.myName) }
+    var showFolders by remember { mutableStateOf(false) }
 
     Column(Modifier.fillMaxSize()) {
         TgTopBar(s["settings"], onBack = if (nav.stack.size > 1) ({ nav.back() }) else null)
@@ -114,10 +115,14 @@ fun SettingsScreen(nav: Nav) {
                 s["my_emoji"] + ": " + store.emojis.size + " · " + s["stickers"] + ": " + store.packs.size) { nav.go(Screen.SettingsContent) }
             CategoryRow(Ic.Notifications, s["notifications_bg"], if (IllusionService.enabled(ctx)) s["pin_on"] else s["pin_off"]) { nav.go(Screen.SettingsNotifications) }
             CategoryRow(Ic.Lock, s["privacy"], if (app.lock.enabled) s["pin_on"] else s["pin_off"]) { nav.go(Screen.SettingsPrivacy) }
+            CategoryRow(Ic.Folder, s["chat_folders"], if (store.foldersEnabled) s["pin_on"] else s["pin_off"]) { showFolders = true }
             CategoryRow(Ic.Info, s["about"], BuildConfig.VERSION_NAME) { nav.go(Screen.SettingsAbout) }
             Spacer(Modifier.height(24.dp + LocalBottomInset.current))
         }
     }
+    // Управление папками чатов прямо из настроек (как в Телеграм) — тот же диалог,
+    // что открывается из меню (⋮) списка чатов; здесь он без выбора активной папки (onSelectFolder = null).
+    if (showFolders) FolderManagementDialog(selectedFolder = null, onSelectFolder = null, onDismiss = { showFolders = false })
 }
 
 /** Строка-категория с шевроном — открывает подэкран настроек. */
