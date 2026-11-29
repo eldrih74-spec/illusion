@@ -4,8 +4,12 @@ import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.graphics.ImageDecoder
+import android.graphics.Matrix
+import android.graphics.SurfaceTexture
 import android.graphics.drawable.AnimatedImageDrawable
+import android.media.MediaPlayer
 import android.os.Build
+import android.view.TextureView
 import android.webkit.MimeTypeMap
 import android.widget.ImageView
 import androidx.compose.foundation.Image
@@ -24,6 +28,9 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -41,9 +48,12 @@ import com.illusion.messenger.media.Images
 import com.illusion.messenger.theme.LocalAppTheme
 import java.io.File
 
-/** Стикер: статичный (PNG/WebP) или анимированный (GIF / animated WebP, Android 9+). */
+/** Статичное (JPEG/PNG) или анимированное (GIF / animated WebP, Android 9+) изображение —
+ *  используется и для стикеров, и для обычных фото/файлов с анимацией (например, GIF-файл),
+ *  чтобы такие файлы по-настоящему «двигались» уже в самом предпросмотре, а не только при
+ *  открытии на весь экран. */
 @Composable
-fun StickerImage(file: File, modifier: Modifier, maxPx: Int = 512) {
+fun AnimatedOrStaticImage(file: File, modifier: Modifier, maxPx: Int = 720, crop: Boolean = true) {
     val anim = remember(file.absolutePath) {
         if (Build.VERSION.SDK_INT >= 28 && file.extension.lowercase() in setOf("gif", "webp") && file.exists()) {
             runCatching { ImageDecoder.decodeDrawable(ImageDecoder.createSource(file)) }.getOrNull() as? AnimatedImageDrawable
@@ -53,13 +63,64 @@ fun StickerImage(file: File, modifier: Modifier, maxPx: Int = 512) {
         DisposableEffect(anim) { onDispose { anim.stop() } }
         AndroidView(
             modifier = modifier,
-            factory = { ImageView(it).apply { scaleType = ImageView.ScaleType.FIT_CENTER } },
+            factory = { ImageView(it).apply { scaleType = if (crop) ImageView.ScaleType.CENTER_CROP else ImageView.ScaleType.FIT_CENTER } },
             update = { v -> v.setImageDrawable(anim); anim.start() }
         )
     } else {
         val img = remember(file.absolutePath) { Images.load(file, maxPx) }
-        if (img != null) Image(img, null, modifier)
+        if (img != null) Image(img, null, modifier, contentScale = if (crop) ContentScale.Crop else ContentScale.Fit)
     }
+}
+
+/** Стикер: статичный (PNG/WebP) или анимированный (GIF / animated WebP, Android 9+). */
+@Composable
+fun StickerImage(file: File, modifier: Modifier, maxPx: Int = 512) {
+    AnimatedOrStaticImage(file, modifier, maxPx, crop = false)
+}
+
+/** Обрезка видео "по центру" (как CENTER_CROP), чтобы заполнить всю область миниатюры. */
+private fun centerCropMedia(v: TextureView, vw: Int, vh: Int) {
+    if (vw <= 0 || vh <= 0 || v.width == 0 || v.height == 0) return
+    val viewW = v.width.toFloat(); val viewH = v.height.toFloat()
+    val scale = maxOf(viewW / vw, viewH / vh)
+    v.setTransform(Matrix().apply { setScale(vw * scale / viewW, vh * scale / viewH, viewW / 2f, viewH / 2f) })
+}
+
+/** Тихий зацикленный автопроигрыватель видео для миниатюр-предпросмотров (в чате, в «Хламе»,
+ *  в диалоге отправки файла) — видео «двигается» уже в самом предпросмотре, без отдельного
+ *  открытия на весь экран. Если проигрывание не удалось — показывается статичный кадр. */
+@Composable
+fun InlineVideoPreview(file: File, modifier: Modifier = Modifier) {
+    var failed by remember(file.absolutePath) { mutableStateOf(false) }
+    if (failed) {
+        val thumb = remember(file.absolutePath) { Images.videoThumb(file) }
+        Box(modifier) { thumb?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) } }
+        return
+    }
+    val player = remember(file.absolutePath) { MediaPlayer() }
+    DisposableEffect(player) { onDispose { runCatching { player.release() } } }
+    AndroidView(modifier = modifier, factory = { c ->
+        TextureView(c).apply {
+            val view = this
+            surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+                override fun onSurfaceTextureAvailable(st: SurfaceTexture, w: Int, h: Int) {
+                    try {
+                        player.setDataSource(file.absolutePath)
+                        player.setSurface(android.view.Surface(st))
+                        player.isLooping = true
+                        player.setVolume(0f, 0f)
+                        player.setOnVideoSizeChangedListener { _, vw, vh -> centerCropMedia(view, vw, vh) }
+                        player.setOnPreparedListener { runCatching { it.start() } }
+                        player.setOnErrorListener { _, _, _ -> failed = true; true }
+                        player.prepareAsync()
+                    } catch (e: Exception) { failed = true }
+                }
+                override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) {}
+                override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean = true
+                override fun onSurfaceTextureUpdated(st: SurfaceTexture) {}
+            }
+        }
+    })
 }
 
 /** Полноэкранный просмотр фото. Если secure = true (например, исчезающее фото),

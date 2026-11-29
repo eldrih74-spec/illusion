@@ -135,17 +135,20 @@ fun FileBubbleContent(file: File?, name: String?) {
         when {
             file == null || !file.exists() -> {}
             kind == FileKind.IMAGE -> {
-                val img = remember(file.absolutePath) { Images.load(file, 720) }
-                if (img != null) Image(img, null, Modifier.fillMaxWidth().heightIn(max = 260.dp).clip(RoundedCornerShape(12.dp)), contentScale = ContentScale.Crop)
+                // GIF / animated WebP — показываем "живую" анимацию прямо в карточке файла, а не статичный кадр.
+                if (file.extension.lowercase() in setOf("gif", "webp"))
+                    AnimatedOrStaticImage(file, Modifier.fillMaxWidth().heightIn(max = 260.dp).clip(RoundedCornerShape(12.dp)), maxPx = 720, crop = true)
+                else {
+                    val img = remember(file.absolutePath) { Images.load(file, 720) }
+                    if (img != null) Image(img, null, Modifier.fillMaxWidth().heightIn(max = 260.dp).clip(RoundedCornerShape(12.dp)), contentScale = ContentScale.Crop)
+                }
             }
             kind == FileKind.VIDEO -> {
-                val th by produceState<ImageBitmap?>(null, file) { value = withContext(Dispatchers.IO) { Images.videoThumb(file) } }
                 val dur = remember(file) { Images.durationMs(file) }
+                // Видео-файл проигрывается беззвучно и по кругу прямо в карточке (как превью в Телеграм),
+                // а не статичным кадром с кнопкой "play".
                 Box(Modifier.fillMaxWidth().height(160.dp).clip(RoundedCornerShape(12.dp)).background(Color.Black), contentAlignment = Alignment.Center) {
-                    th?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
-                    Box(Modifier.size(48.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.5f)), contentAlignment = Alignment.Center) {
-                        Icon(Ic.PlayArrow, null, tint = Color.White)
-                    }
+                    InlineVideoPreview(file, Modifier.fillMaxSize())
                     if (dur > 0) Text(formatDuration(dur), color = Color.White, fontSize = 11.sp,
                         modifier = Modifier.align(Alignment.BottomStart).padding(6.dp).clip(RoundedCornerShape(8.dp))
                             .background(Color.Black.copy(alpha = 0.5f)).padding(horizontal = 6.dp, vertical = 1.dp))
