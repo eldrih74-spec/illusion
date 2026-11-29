@@ -308,7 +308,7 @@ fun ChatListScreen(nav: Nav) {
             Column {
                 Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(s["folders_enabled"], color = Color(t.text), modifier = Modifier.weight(1f))
-                    Switch(checked = store.foldersEnabled, onCheckedChange = { store.setFoldersEnabled(it) })
+                    Switch(checked = store.foldersEnabled, onCheckedChange = { store.updateFoldersEnabled(it) })
                 }
                 if (store.foldersEnabled) {
                     HorizontalDivider()

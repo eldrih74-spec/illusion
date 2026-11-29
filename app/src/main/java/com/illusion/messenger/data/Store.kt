@@ -121,7 +121,10 @@ class Store(context: Context) {
         ui { folders.add(ChatFolder(id, name, icon)); save() }
         return id
     }
-    fun setFoldersEnabled(v: Boolean) = ui {
+    // Названа не setFoldersEnabled, т.к. свойство foldersEnabled (объявлено выше) само генерирует
+    // JVM-метод setFoldersEnabled(Boolean) — одинаковое имя вызывало ошибку компиляции
+    // "Platform declaration clash".
+    fun updateFoldersEnabled(v: Boolean) = ui {
         foldersEnabled = v
         prefs.edit().putBoolean("folders_enabled", v).apply()
     }
