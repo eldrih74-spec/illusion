@@ -224,7 +224,6 @@ fun SettingsNotificationsScreen(nav: Nav) {
 }
 
 // ============================== Оформление ==============================
-@Composable
 /** Карточка-контейнер для группировки пунктов настроек. */
 @Composable
 fun SettingsCard(content: @Composable () -> Unit) {
@@ -257,7 +256,8 @@ private fun ChatPreviewCard() {
     val app = IllusionApp.instance
     val t = LocalAppTheme.current
     val s = LocalStrings.current
-    val wp = app.themes.wallpaper
+    val wpFile = app.themes.wallpaperFile()
+    val wp = remember(wpFile?.absolutePath) { wpFile?.let { Images.load(it, 1080) } }
     Box(
         Modifier
             .fillMaxWidth()
@@ -312,6 +312,7 @@ private fun ChatPreviewCard() {
     }
 }
 
+@Composable
 fun SettingsAppearanceScreen(nav: Nav) {
     val app = IllusionApp.instance
     val s = LocalStrings.current

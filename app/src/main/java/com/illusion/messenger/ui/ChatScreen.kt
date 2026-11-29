@@ -13,7 +13,6 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.Dp
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.ui.draw.blur
@@ -37,12 +36,12 @@ import kotlin.math.roundToInt
 import android.content.ContentUris
 import android.graphics.BitmapFactory
 import android.os.Build
-import android.util.Size
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 import androidx.compose.material3.BottomSheetDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalBottomSheet
 import kotlinx.coroutines.CancellationException
 import androidx.compose.animation.core.rememberInfiniteTransition
@@ -195,7 +194,7 @@ fun ChatScreen(nav: Nav, peerId: String) {
     IllusionMaterialTheme(IllusionApp.instance.themes.themeFor(peerId)) { ChatScreenBody(nav, peerId) }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
+@OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
 @Composable
 private fun ChatScreenBody(nav: Nav, peerId: String) {
     val app = IllusionApp.instance
@@ -1107,7 +1106,7 @@ private fun ChatScreenBody(nav: Nav, peerId: String) {
                                 value = withContext(Dispatchers.IO) {
                                     runCatching {
                                         if (Build.VERSION.SDK_INT >= 29) {
-                                            ctx.contentResolver.loadThumbnail(uri, Size(240, 240), null).asImageBitmap()
+                                            ctx.contentResolver.loadThumbnail(uri, android.util.Size(240, 240), null).asImageBitmap()
                                         } else {
                                             ctx.contentResolver.openInputStream(uri)?.use { stream ->
                                                 val opts = BitmapFactory.Options().apply { inSampleSize = 4 }
