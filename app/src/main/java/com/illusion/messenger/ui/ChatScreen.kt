@@ -1081,7 +1081,14 @@ fun MessageBubble(m: ChatMessage, nameOf: (ChatMessage) -> String, showSender: B
                     Box(Modifier.align(Alignment.Start).padding(horizontal = if (m.kind == MsgKind.PHOTO) 6.dp else 0.dp)) { senderLabel() }
                     m.replyTo?.let { Box(Modifier.align(Alignment.Start)) { ReplyQuote(it, nameOf) } }
                     when (m.kind) {
-                        MsgKind.TEXT -> Box(Modifier.align(Alignment.Start)) { EmojiText(m.text, Color(t.text)) }
+                        MsgKind.TEXT -> Column(Modifier.align(Alignment.Start)) {
+                            EmojiText(m.text, Color(t.text))
+                            // Если в тексте есть ссылка — показываем превью сайта (картинка+заголовок+описание),
+                            // как в Telegram. Загружается локально на устройстве при показе сообщения.
+                            LinkPreview.firstUrl(m.text)?.let { url ->
+                                LinkPreviewCard(url, t)
+                            }
+                        }
                         MsgKind.PHOTO -> {
                             val img = remember(m.file) { file?.let { Images.load(it, 1024) } }
                             if (img != null) Image(img, null,
