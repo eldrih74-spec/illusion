@@ -34,7 +34,8 @@ fun SeasonalParticles(theme: SeasonalTheme, modifier: Modifier = Modifier, count
                 val seed = remember(theme.theme.id, i) { Random(theme.theme.id.hashCode() * 31 + i) }
                 val xFrac = remember { seed.nextFloat() }
                 val sizeSp = remember { 12 + seed.nextInt(10) }
-                val durMs = remember { 5000 + seed.nextInt(5000) }
+                // Чуть побыстрее, чем раньше (было 5000–10000 мс на цикл).
+                val durMs = remember { 3500 + seed.nextInt(3500) }
                 val delayMs = remember { seed.nextInt(durMs) }
                 val driftPx = remember { (seed.nextFloat() - 0.5f) * 70f }
                 val char = remember { theme.particles[seed.nextInt(theme.particles.size)] }

@@ -98,10 +98,9 @@ fun ChatListScreen(nav: Nav) {
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
             val seasonal = IllusionApp.instance.themes.activeSeasonalConfig()
+            // Анимация частиц сезонной темы больше не рисуется узкой полосой тут — теперь это
+            // один общий слой на весь экран в MainActivity, поверх всего приложения.
             Box {
-                if (seasonal != null) SeasonalParticles(
-                    seasonal, modifier = Modifier.fillMaxWidth().height(64.dp), count = 7, alpha = 0.55f
-                )
                 TgTopBar(
                     title = s["app_name"],
                     titleContent = if (!searching) ({

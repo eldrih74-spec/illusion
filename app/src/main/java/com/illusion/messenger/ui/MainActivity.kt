@@ -19,8 +19,6 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.unit.dp
@@ -204,20 +202,22 @@ class MainActivity : ComponentActivity() {
                             exit = fadeOut() + slideOutVertically { it / 2 }
                         ) {
                             val unread = app.store.unread.filterKeys { !com.illusion.messenger.notify.Notifier.isMuted(it) }.values.sum()
-                            val seasonal = app.themes.activeSeasonalConfig()
-                            // contentAlignment обязателен: частицы занимают fillMaxWidth, из-за чего Box растягивается
-                            // на всю ширину, а без явного центрирования сама панель (которая по умолчанию TopStart)
-                            // уезжает влево вместо центра экрана.
                             Box(contentAlignment = Alignment.Center) {
-                                if (seasonal != null) SeasonalParticles(
-                                    seasonal, modifier = Modifier.fillMaxWidth().height(BOTTOM_BAR_HEIGHT.dp), count = 6, alpha = 0.45f
-                                )
                                 GlassBottomBar(glass, Tab.of(nav.top) ?: Tab.CHATS, unread) { tab ->
                                     if (nav.top != tab.screen) nav.tab(tab.screen)
                                 }
                             }
                         }
                         }
+                        // Единый слой анимации сезонной темы (снег/листья/звёзды и т.п.) на весь экран,
+                        // поверх абсолютно всего — экрана чатов, списка чатов, обоев чата, нижней панели
+                        // и любого другого экрана приложения. Раньше анимация рисовалась отдельными узкими
+                        // кусками в разных местах (и пряталась под обоями в чате) — теперь она везде одна
+                        // и всегда поверх остального контента.
+                        val seasonalGlobal = app.themes.activeSeasonalConfig()
+                        if (seasonalGlobal != null) SeasonalParticles(
+                            seasonalGlobal, modifier = Modifier.fillMaxSize(), count = 16, alpha = 0.45f
+                        )
                     }
                 }
             }

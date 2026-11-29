@@ -236,8 +236,16 @@ class CallManager(private val ctx: Context, private val store: Store, private va
     // ---------------------------------- WebRTC ----------------------------------
     private fun ensureFactory(): PeerConnectionFactory {
         factory?.let { return it }
+        // WebRTC по умолчанию прячет настоящий локальный/VPN IP-адрес за случайным mDNS-именем
+        // (xxxxxxxx.local) из соображений приватности в браузерах. На Android это mDNS-имя часто
+        // не резолвится у собеседника (особенно через VPN-туннель типа Tailscale/ZeroTier, которые
+        // не всегда пробрасывают multicast) — из-за этого ICE-кандидат оказывается бесполезным, и
+        // звонок не устанавливается даже при наличии прямой сетевой видимости. Отключаем обфускацию,
+        // чтобы кандидаты содержали настоящий IP и резолвились напрямую.
         PeerConnectionFactory.initialize(
-            PeerConnectionFactory.InitializationOptions.builder(ctx.applicationContext).createInitializationOptions()
+            PeerConnectionFactory.InitializationOptions.builder(ctx.applicationContext)
+                .setFieldTrials("WebRTC-HideLocalIpsWithMdns/Disabled/")
+                .createInitializationOptions()
         )
         val adm = JavaAudioDeviceModule.builder(ctx.applicationContext)
             .setUseHardwareAcousticEchoCanceler(true)

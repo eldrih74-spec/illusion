@@ -488,8 +488,8 @@ private fun ChatScreenBody(nav: Nav, peerId: String) {
 
     var boxOrigin by remember { mutableStateOf(Offset.Zero) }
     Box(Modifier.fillMaxSize().background(Color(t.chatBg)).onGloballyPositioned { boxOrigin = it.boundsInRoot().topLeft }) {
-        val seasonal = app.themes.activeSeasonalConfig()
-        if (seasonal != null) SeasonalParticles(seasonal, modifier = Modifier.fillMaxSize(), count = 9, alpha = 0.35f)
+        // Анимация сезонной темы (снег и т.п.) теперь рисуется одним общим слоем на весь экран
+        // в MainActivity, поверх вообще всего, включая обои этого чата — свой локальный слой тут не нужен.
         val wp = app.themes.wallpaperFor(peerId)
         if (wp != null) {
             val img = remember(wp.absolutePath) { Images.load(wp, 1920) }
