@@ -205,7 +205,10 @@ fun FileViewer(file: File, name: String?, secure: Boolean = false, onDismiss: ()
     val ctx = LocalContext.current
     val s = LocalStrings.current
     val scope = rememberCoroutineScope()
-    val kind = fileKind(name)
+    // Если имя файла не передано (например, из "Хлама", где у вложений нет отдельного
+    // отображаемого имени), определяем тип по настоящему имени файла на диске —
+    // иначе любой файл без явного "name" считался бы FileKind.OTHER и показывал "нет предпросмотра".
+    val kind = fileKind(name ?: file.name)
     val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
         if (uri != null) scope.launch {
             val ok = withContext(Dispatchers.IO) {
