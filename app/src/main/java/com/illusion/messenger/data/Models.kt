@@ -30,6 +30,9 @@ data class Group(
     val left: Boolean = false          // я вышел / меня удалили
 )
 
+/** Папка чатов (как «Личные»/«Работа» в Telegram) — набор id чатов (личных и групповых), которые в неё включены. */
+data class ChatFolder(val id: String, val name: String, val icon: String = "\ud83d\udcc1", val chatIds: List<String> = emptyList())
+
 data class ChatMessage(
     val id: String,
     val peerId: String,

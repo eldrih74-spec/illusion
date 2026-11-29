@@ -43,6 +43,8 @@ class Store(context: Context) {
     val typingWho = mutableStateMapOf<String, String>()     // chatId -> кто печатает (для групп)
     val typingAct = mutableStateMapOf<String, String>()     // chatId -> что делает: typing | voice | video | sticker | emoji
     val groups = mutableStateListOf<Group>()
+    /** Папки чатов (Telegram-style). Порядок в списке — порядок вкладок. */
+    val folders = mutableStateListOf<ChatFolder>()
     /** Закреплённые сообщения: чат → id сообщений (последнее закреплённое — в конце). */
     val pins = mutableStateMapOf<String, List<String>>()
     /** Удалённые сообщения и группы — чтобы пересыльщики не «воскрешали» их. */
@@ -107,6 +109,31 @@ class Store(context: Context) {
         messages.removeAll { it.peerId == id }
         groups.removeAll { it.id == id }
         unread.remove(id)
+        save()
+    }
+
+    // ---------- Папки чатов ----------
+    fun addFolder(name: String, icon: String = "\ud83d\udcc1"): String {
+        val id = UUID.randomUUID().toString()
+        ui { folders.add(ChatFolder(id, name, icon)); save() }
+        return id
+    }
+    fun renameFolder(id: String, name: String) = ui {
+        val i = folders.indexOfFirst { it.id == id }
+        if (i >= 0) { folders[i] = folders[i].copy(name = name); save() }
+    }
+    fun deleteFolder(id: String) = ui { folders.removeAll { it.id == id }; save() }
+    fun reorderFolders(newOrder: List<String>) = ui {
+        val byId = folders.associateBy { it.id }
+        folders.clear(); newOrder.forEach { id -> byId[id]?.let { folders.add(it) } }
+        save()
+    }
+    /** Включает/выключает чат в указанной папке. */
+    fun setChatInFolder(folderId: String, chatId: String, inFolder: Boolean) = ui {
+        val i = folders.indexOfFirst { it.id == folderId }
+        if (i < 0) return@ui
+        val cur = folders[i].chatIds
+        folders[i] = folders[i].copy(chatIds = if (inFolder) (cur + chatId).distinct() else cur - chatId)
         save()
     }
     /** Имя для чата (собеседник или группа). */
@@ -404,6 +431,11 @@ class Store(context: Context) {
                     .put("members", JSONArray(g.members)).put("dis", g.disappearSec).put("left", g.left))
             }
         })
+        o.put("folders", JSONArray().apply {
+            folders.forEach { fo ->
+                put(JSONObject().put("id", fo.id).put("name", fo.name).put("icon", fo.icon).put("chats", JSONArray(fo.chatIds)))
+            }
+        })
         o.put("tomb", JSONArray(synchronized(tombstones) { tombstones.toList() }))
         o.put("emojis", JSONArray().apply { emojis.forEach { put(JSONObject().put("code", it.code).put("file", it.file)) } })
         o.put("packs", JSONArray().apply {
@@ -467,6 +499,10 @@ class Store(context: Context) {
             o.optJSONArray("groups").objects().forEach { g ->
                 groups.add(Group(g.getString("id"), g.optString("name"), g.optString("owner"),
                     g.optJSONArray("members").strings(), g.optInt("dis"), g.optBoolean("left")))
+            }
+            o.optJSONArray("folders").objects().forEach { fo ->
+                folders.add(ChatFolder(fo.getString("id"), fo.optString("name"), fo.optString("icon", "\ud83d\udcc1"),
+                    fo.optJSONArray("chats").strings()))
             }
             tombstones.addAll(o.optJSONArray("tomb").strings())
             o.optJSONArray("emojis").objects().forEach { emojis.add(CustomEmoji(it.getString("code"), it.getString("file"))) }
