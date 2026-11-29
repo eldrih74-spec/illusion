@@ -58,6 +58,7 @@ import com.illusion.messenger.ui.icons.Ic
 @Composable
 fun PinnedBar(pinned: List<ChatMessage>, index: Int, preview: (ChatMessage) -> String,
               glass: GlassState? = null,
+              glassLook: Boolean = glass != null,
               onClick: () -> Unit, onList: () -> Unit, onUnpin: () -> Unit) {
     val t = LocalAppTheme.current
     val s = LocalStrings.current
@@ -98,8 +99,9 @@ fun PinnedBar(pinned: List<ChatMessage>, index: Int, preview: (ChatMessage) -> S
             else IconButton(onClick = onUnpin) { Icon(Ic.Close, s["unpin"], tint = Color(t.secondary)) }
         }
     }
-    if (glass != null) {
-        GlassSurface(glass, RoundedCornerShape(18.dp), Modifier.padding(horizontal = 8.dp, vertical = 4.dp).fillMaxWidth(), blur = 20.dp) {
+    if (glassLook) {
+        val alpha = if (glass == null) (if (t.dark) 0.72f else 0.78f) else null
+        GlassSurface(glass, RoundedCornerShape(18.dp), Modifier.padding(horizontal = 8.dp, vertical = 4.dp).fillMaxWidth(), blur = 20.dp, tintAlpha = alpha) {
             rowContent()
         }
     } else {

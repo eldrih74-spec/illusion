@@ -208,6 +208,7 @@ object Notifier {
 
     fun init(ctx: Context) {
         loadMutes(ctx)
+        cancelService(ctx)
         if (Build.VERSION.SDK_INT < 26) return
         val nm = ctx.getSystemService(NotificationManager::class.java)
         ensureMsgChannel(ctx)
@@ -383,8 +384,10 @@ object Notifier {
         if (cleanNotes.isNotEmpty()) {
             b.setStyle(NotificationCompat.BigTextStyle().bigText("$body\n\n${cleanNotes.take(400)}"))
         }
-        NotificationManagerCompat.from(ctx).notify(UPDATE_ID, b.build())
+        runCatching { NotificationManagerCompat.from(ctx).notify(UPDATE_ID, b.build()) }
     }
 
-    fun cancelUpdate(ctx: Context) = NotificationManagerCompat.from(ctx).cancel(UPDATE_ID)
+    fun cancelUpdate(ctx: Context) = runCatching { NotificationManagerCompat.from(ctx).cancel(UPDATE_ID) }
+
+    fun cancelService(ctx: Context) = runCatching { NotificationManagerCompat.from(ctx).cancel(SERVICE_ID) }
 }

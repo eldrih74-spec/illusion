@@ -75,10 +75,10 @@ fun SelectCheck(visible: Boolean, checked: Boolean) {
 
 /** Шапка в режиме выделения: ✕, «Выбрано: N», быстрые действия. */
 @Composable
-fun SelectionTopBar(count: Int, canReply: Boolean, canCopy: Boolean, glass: GlassState? = null, onClose: () -> Unit, onReply: () -> Unit, onCopy: () -> Unit) {
+fun SelectionTopBar(count: Int, canReply: Boolean, canCopy: Boolean, glass: GlassState? = null, glassLook: Boolean = glass != null, onClose: () -> Unit, onReply: () -> Unit, onCopy: () -> Unit) {
     val t = LocalAppTheme.current
     val s = LocalStrings.current
-    val fg = if (glass != null) Color(t.text) else Color.White
+    val fg = if (glassLook) Color(t.text) else Color.White
     val rowContent: @Composable () -> Unit = {
         Row(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onClose) { Icon(Ic.Close, null, tint = fg) }
@@ -87,8 +87,9 @@ fun SelectionTopBar(count: Int, canReply: Boolean, canCopy: Boolean, glass: Glas
             if (canCopy) IconButton(onClick = onCopy) { Icon(Ic.ContentCopy, s["copy"], tint = fg) }
         }
     }
-    if (glass != null) {
-        GlassSurface(glass, RoundedCornerShape(24.dp), Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp), blur = 24.dp) {
+    if (glassLook) {
+        val alpha = if (glass == null) (if (t.dark) 0.72f else 0.78f) else null
+        GlassSurface(glass, RoundedCornerShape(24.dp), Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp), blur = 24.dp, tintAlpha = alpha) {
             rowContent()
         }
     } else {
@@ -111,7 +112,9 @@ fun SelectionBottomBar(canForward: Boolean, glass: GlassState? = null, onDelete:
 
 @Composable
 private fun BigAction(icon: ImageVector, label: String, tint: Color, glass: GlassState?, modifier: Modifier, onClick: () -> Unit) {
-    GlassSurface(glass, RoundedCornerShape(26.dp), modifier = modifier, blur = 22.dp) {
+    val t = LocalAppTheme.current
+    val alpha = if (glass == null) (if (t.dark) 0.72f else 0.78f) else null
+    GlassSurface(glass, RoundedCornerShape(26.dp), modifier = modifier, blur = 22.dp, tintAlpha = alpha) {
         Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 13.dp),
             horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
             Icon(icon, null, tint = tint, modifier = Modifier.size(21.dp))

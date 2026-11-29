@@ -133,13 +133,14 @@ fun TgTopBar(
     searchTrailing: (@Composable RowScope.() -> Unit)? = null,
     /** Живое «жидкое стекло» (например, плавающая шапка поверх обоев и ленты чата). */
     glass: GlassState? = null,
+    glassLook: Boolean = glass != null,
     actions: @Composable RowScope.() -> Unit = {}
 ) {
     val t = LocalAppTheme.current
-    val fg = if (glass != null) Color(t.text) else Color.White
-    val subFg = if (glass != null) Color(t.secondary) else Color.White.copy(alpha = 0.7f)
-    val pillBg = if (glass != null) Color(t.text).copy(alpha = 0.08f) else Color.White.copy(alpha = 0.16f)
-    val hintFg = if (glass != null) Color(t.secondary) else Color.White.copy(alpha = 0.65f)
+    val fg = if (glassLook) Color(t.text) else Color.White
+    val subFg = if (glassLook) Color(t.secondary) else Color.White.copy(alpha = 0.7f)
+    val pillBg = if (glassLook) Color(t.text).copy(alpha = 0.08f) else Color.White.copy(alpha = 0.16f)
+    val hintFg = if (glassLook) Color(t.secondary) else Color.White.copy(alpha = 0.65f)
     val content: @Composable () -> Unit = {
         AnimatedContent(
             targetState = searchActive && onSearchQueryChange != null,
@@ -180,7 +181,7 @@ fun TgTopBar(
                                 onValueChange = onSearchQueryChange,
                                 singleLine = true,
                                 textStyle = TextStyle(color = fg, fontSize = 15.sp),
-                                cursorBrush = SolidColor(if (glass != null) Color(t.accent) else Color.White),
+                                cursorBrush = SolidColor(if (glassLook) Color(t.accent) else Color.White),
                                 modifier = Modifier.fillMaxWidth().focusRequester(focusRequester)
                             )
                         }
@@ -223,8 +224,9 @@ fun TgTopBar(
             }
         }
     }
-    if (glass != null) {
-        GlassSurface(glass, RoundedCornerShape(24.dp), Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp), blur = 24.dp) {
+    if (glassLook) {
+        val alpha = if (glass == null) (if (t.dark) 0.72f else 0.78f) else null
+        GlassSurface(glass, RoundedCornerShape(24.dp), Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp), blur = 24.dp, tintAlpha = alpha) {
             content()
         }
     } else {

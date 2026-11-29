@@ -124,7 +124,7 @@ fun SettingsScreen(nav: Nav) {
             }
             Spacer(Modifier.height(12.dp))
             SettingsCard {
-                CategoryRow(Ic.Notifications, s["notifications_bg"], if (IllusionService.enabled(ctx)) s["pin_on"] else s["pin_off"]) { nav.go(Screen.SettingsNotifications) }
+                CategoryRow(Ic.Notifications, s["notifications_bg"], "") { nav.go(Screen.SettingsNotifications) }
                 SettingsCardDivider()
                 CategoryRow(Ic.Lock, s["privacy"], if (app.lock.enabled) s["pin_on"] else s["pin_off"]) { nav.go(Screen.SettingsPrivacy) }
                 SettingsCardDivider()
@@ -206,14 +206,10 @@ fun SettingsNetworkScreen(nav: Nav) {
 fun SettingsNotificationsScreen(nav: Nav) {
     val ctx = LocalContext.current
     val s = LocalStrings.current
-    var bg by remember { mutableStateOf(IllusionService.enabled(ctx)) }
     Column(Modifier.fillMaxSize()) {
         TgTopBar(s["notifications_bg"], onBack = { nav.back() })
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
             NotificationSoundItem()
-            SwitchItem(Ic.Notifications, s["bg_mode"], s["bg_mode_hint"], bg) { v ->
-                bg = v; IllusionService.setEnabled(ctx, v)
-            }
             SettingsItem(Ic.BatteryAlert, s["battery"], s["battery_hint"]) {
                 runCatching { ctx.startActivity(Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) }
             }

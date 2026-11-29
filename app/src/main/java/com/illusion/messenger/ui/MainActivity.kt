@@ -130,7 +130,8 @@ class MainActivity : ComponentActivity() {
             ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             notifPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
-        if (IllusionService.enabled(this)) IllusionService.start(this)
+        IllusionService.stop(this)
+        Notifier.cancelService(this)
         handleIntent(intent)
 
         setContent {
@@ -141,10 +142,10 @@ class MainActivity : ComponentActivity() {
             val lock = app.lock
             val calls = app.calls
             val ctx = LocalContext.current
-            // Автопроверка обновлений: срабатывает при запуске, возврате в приложение (onStart) и из фоновой службы.
+            // Автопроверка обновлений: срабатывает при запуске и возврате в приложение (onStart).
             val updateAvailable = UpdateChecker.availableUpdate
             LaunchedEffect(checkTick) {
-                UpdateChecker.checkAndNotify(ctx)
+                runCatching { UpdateChecker.checkAndNotify(ctx) }
             }
 
             val barTheme = when (val tp = nav.top) {

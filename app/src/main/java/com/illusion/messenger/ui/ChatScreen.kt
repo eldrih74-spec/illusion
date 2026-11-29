@@ -556,7 +556,7 @@ private fun ChatScreenBody(nav: Nav, peerId: String) {
     }
 
     var boxOrigin by remember { mutableStateOf(Offset.Zero) }
-    val chatGlass = rememberGlassState()
+    val chatGlassAlpha = if (t.dark) 0.72f else 0.78f
     var topChromePx by remember { mutableIntStateOf(0) }
     var bottomChromePx by remember { mutableIntStateOf(0) }
     val topInset = with(density) { topChromePx.toDp() }
@@ -582,9 +582,8 @@ private fun ChatScreenBody(nav: Nav, peerId: String) {
             }
         }
         Box(Modifier.fillMaxSize().then(if (menuBlur > 0.dp) Modifier.blur(menuBlur) else Modifier)) {
-            // 1. Фон и лента сообщений помечаются glassSource(chatGlass), чтобы верхняя шапка,
-            // закреплённое сообщение и нижний чат-бар размывали всё, что прокручивается под ними.
-            Box(Modifier.fillMaxSize().glassSource(chatGlass)) {
+            // 1. Фон и лента сообщений
+            Box(Modifier.fillMaxSize()) {
                 val wp = app.themes.wallpaperFor(peerId)
                 if (wp != null) {
                     val img = remember(wp.absolutePath) { Images.load(wp, 1920) }
@@ -647,14 +646,14 @@ private fun ChatScreenBody(nav: Nav, peerId: String) {
                 }
             }
 
-            // Плавающая дата — вынесена наружу из glassSource(chatGlass), чтобы не рисовать слой в момент его записи.
+            // Плавающая дата
             androidx.compose.animation.AnimatedVisibility(
                 visible = listState.isScrollInProgress && floatingDate != null,
                 enter = fadeIn(),
                 exit = fadeOut(),
                 modifier = Modifier.align(Alignment.TopCenter).padding(top = topInset + 8.dp)
             ) {
-                GlassSurface(chatGlass, CircleShape, blur = 18.dp) {
+                GlassSurface(null, CircleShape, blur = 18.dp, tintAlpha = chatGlassAlpha) {
                     Text(
                         floatingDate.orEmpty(),
                         color = Color(t.text),
@@ -673,7 +672,8 @@ private fun ChatScreenBody(nav: Nav, peerId: String) {
                     count = selMsgs.size,
                     canReply = selMsgs.size == 1 && group?.left != true && selMsgs[0].kind != MsgKind.CALL,
                     canCopy = selMsgs.all { it.kind == MsgKind.TEXT },
-                    glass = chatGlass,
+                    glass = null,
+                    glassLook = true,
                     onClose = { selected.clear() },
                     onReply = { replyTo = selMsgs[0]; editing = null; selected.clear(); keyboard?.show() },
                     onCopy = {
@@ -728,7 +728,8 @@ private fun ChatScreenBody(nav: Nav, peerId: String) {
                             Spacer(Modifier.width(8.dp))
                         }
                     },
-                    glass = chatGlass,
+                    glass = null,
+                    glassLook = true,
                     actions = {
                         if (keyWarning != null) IconButton(onClick = { showInfo = true }) {
                             Icon(Ic.Warning, null, tint = Color(0xFFFFC107))
@@ -767,7 +768,8 @@ private fun ChatScreenBody(nav: Nav, peerId: String) {
                 if (pinned.isNotEmpty() && !searchMode) {
                     val shown = pinIndex.coerceIn(0, pinned.lastIndex)
                     PinnedBar(pinned, shown, preview = { node.preview(it, s) },
-                        glass = chatGlass,
+                        glass = null,
+                        glassLook = true,
                         onClick = {
                             jumpTo(pinned[shown].id)
                             // следующее нажатие — к предыдущему закреплённому, после самого старого — снова к последнему
@@ -794,16 +796,17 @@ private fun ChatScreenBody(nav: Nav, peerId: String) {
                 if (selecting) {
                     SelectionBottomBar(
                         canForward = selMsgs.none { it.kind == MsgKind.CALL },
-                        glass = chatGlass,
+                        glass = null,
                         onDelete = { deleteMany = true },
                         onForward = { forwardList = selMsgs }
                     )
                 } else if (group?.left == true) {
                     GlassSurface(
-                        state = chatGlass,
+                        state = null,
                         shape = RoundedCornerShape(24.dp),
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
-                        blur = 24.dp
+                        blur = 24.dp,
+                        tintAlpha = chatGlassAlpha
                     ) {
                         Text(s["group_left"], color = Color(t.secondary), modifier = Modifier.fillMaxWidth().padding(16.dp))
                     }
@@ -811,10 +814,11 @@ private fun ChatScreenBody(nav: Nav, peerId: String) {
                     val bar = editing ?: replyTo
                     val hasAttachments = bar != null || emojiTrigger != null
                     GlassSurface(
-                        state = chatGlass,
+                        state = null,
                         shape = RoundedCornerShape(if (hasAttachments) 24.dp else 28.dp),
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
-                        blur = 26.dp
+                        blur = 26.dp,
+                        tintAlpha = chatGlassAlpha
                     ) {
                         Column(Modifier.fillMaxWidth()) {
                             if (bar != null) {

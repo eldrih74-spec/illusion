@@ -47,7 +47,20 @@ class IllusionService : Service() {
             ACTION_CALL_START -> { inCall = true; callVideo = intent.getBooleanExtra("video", false) }
             ACTION_CALL_END -> {
                 inCall = false
-                if (!enabled(this)) { stopSelf(); return START_NOT_STICKY }
+                if (Build.VERSION.SDK_INT >= 24) stopForeground(STOP_FOREGROUND_REMOVE)
+                else @Suppress("DEPRECATION") stopForeground(true)
+                Notifier.cancelService(this)
+                stopSelf()
+                return START_NOT_STICKY
+            }
+            else -> {
+                if (!inCall) {
+                    if (Build.VERSION.SDK_INT >= 24) stopForeground(STOP_FOREGROUND_REMOVE)
+                    else @Suppress("DEPRECATION") stopForeground(true)
+                    Notifier.cancelService(this)
+                    stopSelf()
+                    return START_NOT_STICKY
+                }
             }
         }
         val n = Notifier.serviceNotification(this)
@@ -71,6 +84,7 @@ class IllusionService : Service() {
     override fun onDestroy() {
         svcScope.cancel()
         runCatching { wifiLock?.release() }
+        Notifier.cancelService(this)
         super.onDestroy()
     }
 
@@ -87,15 +101,17 @@ class IllusionService : Service() {
         fun callEnded(ctx: Context) {
             runCatching { ctx.startService(Intent(ctx, IllusionService::class.java).setAction(ACTION_CALL_END)) }
         }
-        fun enabled(ctx: Context) = ctx.getSharedPreferences("illusion", Context.MODE_PRIVATE).getBoolean("bg", true)
+        fun enabled(ctx: Context) = false
         fun setEnabled(ctx: Context, v: Boolean) {
-            ctx.getSharedPreferences("illusion", Context.MODE_PRIVATE).edit().putBoolean("bg", v).apply()
-            if (v) start(ctx) else stop(ctx)
+            ctx.getSharedPreferences("illusion", Context.MODE_PRIVATE).edit().putBoolean("bg", false).apply()
+            stop(ctx)
+            Notifier.cancelService(ctx)
         }
         fun start(ctx: Context) {
-            runCatching { ContextCompat.startForegroundService(ctx, Intent(ctx, IllusionService::class.java)) }
+            stop(ctx)
+            Notifier.cancelService(ctx)
         }
-        fun stop(ctx: Context) { ctx.stopService(Intent(ctx, IllusionService::class.java)) }
+        fun stop(ctx: Context) { runCatching { ctx.stopService(Intent(ctx, IllusionService::class.java)) } }
     }
 }
 
@@ -103,7 +119,7 @@ class IllusionService : Service() {
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action == Intent.ACTION_BOOT_COMPLETED || intent.action == Intent.ACTION_MY_PACKAGE_REPLACED) {
-            if (IllusionService.enabled(context)) IllusionService.start(context)
+            Notifier.cancelService(context)
         }
     }
 }
