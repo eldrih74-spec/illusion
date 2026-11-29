@@ -770,7 +770,14 @@ private fun ChatScreenBody(nav: Nav, peerId: String) {
                     add(MenuAction(Ic.Check, s["delivered_of"] + ": " + (total - m.pendingTo.size).coerceAtLeast(0) + " / " + total,
                         s["delivered_hint"], tint = MenuColors.Share))
                 } else add(MenuAction(Ic.Check, statusText, if (m.outgoing) s["status_hint"] else nameOf(m), tint = MenuColors.Share))
-                if (m.edited) add(MenuAction(Ic.Edit, s["edited"], s["edited_hint"], tint = MenuColors.Edit))
+                if (m.edited) add(MenuAction(Ic.Edit, s["edited"], s["edited_hint"], tint = MenuColors.Edit,
+                    // Подпункты — вся история правок (от самой первой версии до предпоследней); нажатие копирует её текст.
+                    children = (m.editHistory.map { (txt, at) -> formatTime(at) to txt } +
+                        listOf(s["edited"] + " · " + formatTime(m.ts) to m.text)).mapIndexed { idx, (title, txt) ->
+                        MenuAction(Ic.ContentCopy, title, txt, tint = MenuColors.Edit) {
+                            copyToClipboard(ctx, txt); toast(ctx, s["copied"])
+                        }
+                    }))
                 if (m.expiresAt > 0) add(MenuAction(Ic.Timer, s["disappears_at"] + " " + formatTime(m.expiresAt), s["disappears_hint"], tint = MenuColors.Delete))
                 if (f != null) add(MenuAction(Ic.InsertDriveFile, m.fileName ?: s["file"], Images.humanSize(store.media(f).length()), tint = MenuColors.Open))
             }

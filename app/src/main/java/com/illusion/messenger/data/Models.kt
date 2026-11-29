@@ -49,6 +49,7 @@ data class ChatMessage(
     val sig: String? = null,                          // подпись автора (группы, 1.3+) — защищает от подделки при пересылке
     val ttlSec: Int = 0,                              // исходный таймер исчезновения (входит в подпись)
     val origText: String? = null,                     // исходный текст, если сообщение отредактировано
+    val editHistory: List<Pair<String, Long>> = emptyList(), // история правок: (предыдущий текст, когда заменён), от старых к новым, origText = первая запись
     val fwdFrom: String? = null                       // «Переслано от …» — имя автора оригинала
 )
 

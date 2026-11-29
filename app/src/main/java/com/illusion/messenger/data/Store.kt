@@ -202,7 +202,11 @@ class Store(context: Context) {
     }
 
     fun editMessage(id: String, text: String) = ui {
-        modify(id) { it.copy(text = text, edited = true, origText = it.origText ?: it.text) }
+        modify(id) {
+            // Каждая правка добавляет предыдущий текст в конец истории — так накапливается полный список версий.
+            it.copy(text = text, edited = true, origText = it.origText ?: it.text,
+                editHistory = it.editHistory + (it.text to System.currentTimeMillis()))
+        }
     }
 
     // ---------- Закрепление ----------
@@ -388,7 +392,9 @@ class Store(context: Context) {
                     .put("fname", m.fileName ?: "").put("reply", m.replyTo ?: "")
                     .put("reacts", JSONObject(m.reactions)).put("edited", m.edited).put("exp", m.expiresAt)
                     .put("sender", m.sender ?: "").put("pto", JSONArray(m.pendingTo))
-                    .put("sig", m.sig ?: "").put("ttl", m.ttlSec).put("otext", m.origText ?: "").put("fwd", m.fwdFrom ?: ""))
+                    .put("sig", m.sig ?: "").put("ttl", m.ttlSec).put("otext", m.origText ?: "").put("fwd", m.fwdFrom ?: "")
+                    .put("ehist", JSONArray().apply { m.editHistory.forEach { (txt, at) ->
+                        put(JSONObject().put("text", txt).put("at", at)) } }))
             }
         })
         o.put("pins", JSONObject().apply { pins.forEach { (chat, ids) -> if (ids.isNotEmpty()) put(chat, JSONArray(ids)) } })
@@ -453,6 +459,7 @@ class Store(context: Context) {
                     reacts, it.optBoolean("edited"), it.optLong("exp"),
                     it.optString("sender").ifEmpty { null }, it.optJSONArray("pto").strings(),
                     it.optString("sig").ifEmpty { null }, it.optInt("ttl"), it.optString("otext").ifEmpty { null },
+                    it.optJSONArray("ehist").objects().map { h -> h.getString("text") to h.optLong("at") },
                     it.optString("fwd").ifEmpty { null }
                 ))
             }

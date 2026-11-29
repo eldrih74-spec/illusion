@@ -87,8 +87,7 @@ private fun UserProfileBody(nav: Nav, peerId: String) {
     var showSound by remember { mutableStateOf(false) }
     var showMute by remember { mutableStateOf(false) }
     var showHeaderMenu by remember { mutableStateOf(false) }
-    var showBadgePicker by remember { mutableStateOf(false) }
-    var showBgPicker by remember { mutableStateOf(false) }
+    // Значок и фон профиля собеседник теперь настраивает только у себя — здесь их больше не выбрать.
     var showPeerDecoration by remember { mutableStateOf(false) }
     var viewer by remember { mutableStateOf<File?>(null) }
     var pendingVideo by remember { mutableStateOf(false) }
@@ -119,8 +118,6 @@ private fun UserProfileBody(nav: Nav, peerId: String) {
                 }
                 DropdownMenu(expanded = showHeaderMenu, onDismissRequest = { showHeaderMenu = false }) {
                     DropdownMenuItem(text = { Text(s["peer_decoration"]) }, onClick = { showHeaderMenu = false; showPeerDecoration = true })
-                    DropdownMenuItem(text = { Text(s["name_badge"]) }, onClick = { showHeaderMenu = false; showBadgePicker = true })
-                    DropdownMenuItem(text = { Text(s["profile_bg"]) }, onClick = { showHeaderMenu = false; showBgPicker = true })
                 }
             }
             Column(Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 20.dp),
@@ -225,8 +222,6 @@ private fun UserProfileBody(nav: Nav, peerId: String) {
     viewer?.let { f -> PhotoViewer(f) { viewer = null } }
     if (showSound) ChatSoundDialog(peerId, onDismiss = { showSound = false })
     if (showMute) MuteDialog(peerId, onDismiss = { showMute = false })
-    if (showBadgePicker) BadgePickerDialog(peerId, onDismiss = { showBadgePicker = false })
-    if (showBgPicker) ProfileBgPickerDialog(peerId, onDismiss = { showBgPicker = false })
     if (showPeerDecoration) PeerDecorationDialog(peerId, onDismiss = { showPeerDecoration = false })
     if (showTimer) AlertDialog(
         onDismissRequest = { showTimer = false },
