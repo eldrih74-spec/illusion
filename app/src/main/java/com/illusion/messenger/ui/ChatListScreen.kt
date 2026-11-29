@@ -104,7 +104,9 @@ fun ChatListScreen(nav: Nav) {
                 TgTopBar(
                     title = s["app_name"],
                     titleContent = if (!searching) ({
-                        IllusionAppear((seasonal?.theme?.icon?.let { "$it " } ?: "") + s["app_name"])
+                        // modifier = fillMaxWidth(), чтобы световой блик "пробегал" от самого угла шапки
+                        // до её правого края, а не только до конца букв самого названия.
+                        IllusionAppear((seasonal?.theme?.icon?.let { "$it " } ?: "") + s["app_name"], modifier = Modifier.fillMaxWidth())
                     }) else null,
                     actions = {
                         IconButton(onClick = { searching = !searching; if (!searching) query = "" }) {
