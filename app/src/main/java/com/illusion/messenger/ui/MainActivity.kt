@@ -238,25 +238,28 @@ class MainActivity : ComponentActivity() {
                                 }
                             }
                         }
-                        }
                         // Единый слой анимации сезонной темы (снег/листья/звёзды и т.п.) на весь экран,
                         // поверх абсолютно всего — экрана чатов, списка чатов, обоев чата, нижней панели
                         // и любого другого экрана приложения. Раньше анимация рисовалась отдельными узкими
                         // кусками в разных местах (и пряталась под обоями в чате) — теперь она везде одна
                         // и всегда поверх остального контента.
-                        val seasonalGlobal = app.themes.activeSeasonalConfig()
-                        if (seasonalGlobal != null) SeasonalParticles(
-                            seasonalGlobal, modifier = Modifier.fillMaxSize(), count = 16, alpha = 0.45f
-                        )
-                        // Баннер "Доступно обновление" — поверх всего, у самого верха экрана, с плавным
-                        // появлением/скрытием. Независим от ручной проверки в Настройках.
-                        AnimatedVisibility(
-                            visible = updateAvailable != null,
-                            modifier = Modifier.align(Alignment.TopCenter).padding(top = 8.dp),
-                            enter = fadeIn() + slideInVertically { -it },
-                            exit = fadeOut() + slideOutVertically { -it }
-                        ) {
-                            updateAvailable?.let { u -> UpdateBanner(u, theme) { updateAvailable = null } }
+                        // Оборачиваем в отдельный Box, чтобы у .align(...) ниже был BoxScope-получатель —
+                        // раньше это было вне Box, из-за чего "align" не распознавался при компиляции.
+                        Box(Modifier.fillMaxSize()) {
+                            val seasonalGlobal = app.themes.activeSeasonalConfig()
+                            if (seasonalGlobal != null) SeasonalParticles(
+                                seasonalGlobal, modifier = Modifier.fillMaxSize(), count = 16, alpha = 0.45f
+                            )
+                            // Баннер "Доступно обновление" — поверх всего, у самого верха экрана, с плавным
+                            // появлением/скрытием. Независим от ручной проверки в Настройках.
+                            AnimatedVisibility(
+                                visible = updateAvailable != null,
+                                modifier = Modifier.align(Alignment.TopCenter).padding(top = 8.dp),
+                                enter = fadeIn() + slideInVertically { -it },
+                                exit = fadeOut() + slideOutVertically { -it }
+                            ) {
+                                updateAvailable?.let { u -> UpdateBanner(u, theme) { updateAvailable = null } }
+                            }
                         }
                     }
                 }
