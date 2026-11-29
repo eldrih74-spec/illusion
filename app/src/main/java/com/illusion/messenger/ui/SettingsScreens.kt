@@ -6,6 +6,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.border
 import androidx.compose.material3.Slider
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.ui.text.input.KeyboardType
@@ -21,6 +22,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -75,6 +77,7 @@ import com.illusion.messenger.p2p.P2PNode
 import com.illusion.messenger.theme.IllusionTheme
 import com.illusion.messenger.theme.LocalAppTheme
 import com.illusion.messenger.update.UpdateChecker
+import com.illusion.messenger.theme.SeasonalTheme
 import com.illusion.messenger.update.UpdateResult
 import kotlinx.coroutines.launch
 import java.util.UUID
@@ -461,9 +464,10 @@ fun PinDialog(onDismiss: () -> Unit) {
     )
 }
 
-// ============================== Темы ==============================
+
 @Composable
 fun ThemesScreen(nav: Nav) {
+    // Экран со списком тем: квадратные превью с закруглёнными углами (как в Telegram) вместо плоских строк.
     val tm = IllusionApp.instance.themes
     val s = LocalStrings.current
     val t = LocalAppTheme.current
@@ -476,31 +480,25 @@ fun ThemesScreen(nav: Nav) {
                 toast(ctx, if (th != null) s["imported"] + ": " + th.name else s["invalid_json"])
             }) { Icon(Ic.ContentPaste, null, tint = Color.White) }
         })
-        LazyColumn(Modifier.fillMaxSize()) {
-            items(tm.themes.toList(), key = { it.id }) { th ->
-                Row(
-                    Modifier.fillMaxWidth().clickable { tm.select(th.id) }.padding(horizontal = 8.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    RadioButton(selected = tm.currentId == th.id, onClick = { tm.select(th.id) })
-                    Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                        listOf(th.primary, th.chatBg, th.bubbleOut, th.accent).forEach { c ->
-                            Box(Modifier.size(22.dp).clip(CircleShape).background(Color.White).padding(1.dp).clip(CircleShape).background(Color(c)))
-                        }
-                    }
-                    Spacer(Modifier.width(12.dp))
-                    if (th.icon != null) { Text(th.icon, fontSize = 16.sp); Spacer(Modifier.width(6.dp)) }
-                    Text(th.name, color = Color(t.text), modifier = Modifier.weight(1f))
-                    IconButton(onClick = { copyToClipboard(ctx, tm.export(th)); toast(ctx, s["copied"]) }) {
-                        Icon(Ic.ContentCopy, null, tint = Color(t.secondary))
-                    }
-                    if (!th.builtIn) {
-                        IconButton(onClick = { nav.go(Screen.ThemeEdit(th.id)) }) { Icon(Ic.Edit, null, tint = Color(t.secondary)) }
-                        IconButton(onClick = { tm.delete(th.id) }) { Icon(Ic.Delete, null, tint = Color(t.secondary)) }
-                    }
-                }
+        LazyVerticalGrid(
+            columns = GridCells.Fixed(2),
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            gridItems(tm.themes.toList(), key = { it.id }) { th ->
+                ThemeCard(
+                    th = th,
+                    selected = tm.currentId == th.id,
+                    seasonal = tm.activeSeasonalConfig()?.takeIf { it.theme.id == th.id },
+                    onSelect = { tm.select(th.id) },
+                    onCopy = { copyToClipboard(ctx, tm.export(th)); toast(ctx, s["copied"]) },
+                    onEdit = if (!th.builtIn) ({ nav.go(Screen.ThemeEdit(th.id)) }) else null,
+                    onDelete = if (!th.builtIn) ({ tm.delete(th.id) }) else null
+                )
             }
-            item {
+            item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(2) }) {
                 Button(onClick = {
                     val base = tm.current
                     val nt = base.copy(id = UUID.randomUUID().toString(), name = base.name + " ✎", builtIn = false)
@@ -508,6 +506,61 @@ fun ThemesScreen(nav: Nav) {
                     nav.go(Screen.ThemeEdit(nt.id))
                 }, modifier = Modifier.fillMaxWidth().padding(16.dp)) { Text("+ " + s["new_theme"]) }
             }
+        }
+    }
+}
+
+/** Квадратная карточка-превью темы (стиль Telegram): шапка + мини-пузыри переписки + отметка выбранной темы.
+ *  Если тема сейчас активная праздничная — внутри превью идёт та же анимация частиц (снег/листья/звёзды и т.п.). */
+@Composable
+private fun ThemeCard(
+    th: IllusionTheme,
+    selected: Boolean,
+    seasonal: SeasonalTheme?,
+    onSelect: () -> Unit,
+    onCopy: () -> Unit,
+    onEdit: (() -> Unit)?,
+    onDelete: (() -> Unit)?
+) {
+    Column(Modifier.fillMaxWidth()) {
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .aspectRatio(1f)
+                .clip(RoundedCornerShape(18.dp))
+                .border(if (selected) 2.5.dp else 0.dp, if (selected) Color(th.accent) else Color.Transparent, RoundedCornerShape(18.dp))
+                .background(Color(th.chatBg))
+                .clickable { onSelect() }
+        ) {
+            Column(Modifier.fillMaxSize()) {
+                Box(Modifier.fillMaxWidth().height(28.dp).background(Color(th.primary)), contentAlignment = Alignment.CenterStart) {
+                    Row(Modifier.padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        if (th.icon != null) { Text(th.icon, fontSize = 11.sp); Spacer(Modifier.width(3.dp)) }
+                        Text(th.name, color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                    }
+                }
+                Column(Modifier.fillMaxWidth().weight(1f).padding(8.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Box(Modifier.clip(RoundedCornerShape(10.dp)).background(Color(th.bubbleIn)).padding(horizontal = 8.dp, vertical = 5.dp)) {
+                        Box(Modifier.width(34.dp).height(6.dp).clip(RoundedCornerShape(3.dp)).background(Color(th.text).copy(alpha = 0.55f)))
+                    }
+                    Box(Modifier.align(Alignment.End).clip(RoundedCornerShape(10.dp)).background(Color(th.bubbleOut)).padding(horizontal = 8.dp, vertical = 5.dp)) {
+                        Box(Modifier.width(26.dp).height(6.dp).clip(RoundedCornerShape(3.dp)).background(Color(th.text).copy(alpha = 0.55f)))
+                    }
+                }
+            }
+            if (seasonal != null) SeasonalParticles(seasonal, modifier = Modifier.matchParentSize(), count = 6, alpha = 0.55f)
+            if (selected) {
+                Box(
+                    Modifier.align(Alignment.BottomEnd).padding(6.dp).size(20.dp).clip(CircleShape).background(Color(th.accent)),
+                    contentAlignment = Alignment.Center
+                ) { Icon(Ic.Check, null, tint = Color.White, modifier = Modifier.size(13.dp)) }
+            }
+        }
+        Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(th.name, color = Color(LocalAppTheme.current.text), fontSize = 13.sp, modifier = Modifier.weight(1f), maxLines = 1)
+            IconButton(onClick = onCopy, modifier = Modifier.size(26.dp)) { Icon(Ic.ContentCopy, null, tint = Color(LocalAppTheme.current.secondary), modifier = Modifier.size(14.dp)) }
+            if (onEdit != null) IconButton(onClick = onEdit, modifier = Modifier.size(26.dp)) { Icon(Ic.Edit, null, tint = Color(LocalAppTheme.current.secondary), modifier = Modifier.size(14.dp)) }
+            if (onDelete != null) IconButton(onClick = onDelete, modifier = Modifier.size(26.dp)) { Icon(Ic.Delete, null, tint = Color(LocalAppTheme.current.secondary), modifier = Modifier.size(14.dp)) }
         }
     }
 }
