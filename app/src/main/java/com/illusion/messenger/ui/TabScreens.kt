@@ -223,14 +223,20 @@ fun ProfileScreen(nav: Nav) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(store.myName, color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
                     NameBadge(store.myId, 20.dp)
-                    IconButton(onClick = { name = store.myName; showNameEdit = true }, modifier = Modifier.size(28.dp)) {
-                        Icon(Ic.Edit, null, tint = Color.White, modifier = Modifier.size(16.dp))
-                    }
                 }
                 Text(
                     if (node.relay.status == "online") s["relay_online"] else s["tab_profile_local"],
                     color = Color.White.copy(alpha = 0.75f), fontSize = 13.sp
                 )
+                Spacer(Modifier.height(10.dp))
+                Box(
+                    Modifier.size(44.dp).clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.22f))
+                        .clickable { name = store.myName; showNameEdit = true },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Ic.Edit, null, tint = Color.White, modifier = Modifier.size(22.dp))
+                }
             }
             }
         }
