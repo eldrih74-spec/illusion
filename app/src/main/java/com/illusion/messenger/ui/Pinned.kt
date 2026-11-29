@@ -57,6 +57,7 @@ import com.illusion.messenger.ui.icons.Ic
  */
 @Composable
 fun PinnedBar(pinned: List<ChatMessage>, index: Int, preview: (ChatMessage) -> String,
+              glass: GlassState? = null,
               onClick: () -> Unit, onList: () -> Unit, onUnpin: () -> Unit) {
     val t = LocalAppTheme.current
     val s = LocalStrings.current
@@ -64,37 +65,47 @@ fun PinnedBar(pinned: List<ChatMessage>, index: Int, preview: (ChatMessage) -> S
     if (pinned.isEmpty()) return
     val i = index.coerceIn(0, pinned.lastIndex)
     val m = pinned[i]
-    Row(
-        Modifier.padding(horizontal = 8.dp, vertical = 6.dp).fillMaxWidth().height(52.dp)
-            .glassPanel(t, RoundedCornerShape(18.dp)).clickable(onClick = onClick).padding(start = 10.dp, end = 2.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        // Индикатор: до 4 сегментов, как в Telegram
-        val segs = pinned.size.coerceAtMost(4)
-        val active = if (pinned.size <= 4) i else (i * 4 / pinned.size).coerceIn(0, 3)
-        Column(Modifier.width(3.dp).fillMaxHeight().padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            repeat(segs) { k ->
-                Box(Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(2.dp))
-                    .background(Color(t.accent).copy(alpha = if (k == segs - 1 - active) 1f else 0.3f)))
+    val rowContent: @Composable () -> Unit = {
+        Row(
+            Modifier.fillMaxWidth().height(52.dp).clickable(onClick = onClick).padding(start = 10.dp, end = 2.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            // Индикатор: до 4 сегментов, как в Telegram
+            val segs = pinned.size.coerceAtMost(4)
+            val active = if (pinned.size <= 4) i else (i * 4 / pinned.size).coerceIn(0, 3)
+            Column(Modifier.width(3.dp).fillMaxHeight().padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                repeat(segs) { k ->
+                    Box(Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(2.dp))
+                        .background(Color(t.accent).copy(alpha = if (k == segs - 1 - active) 1f else 0.3f)))
+                }
             }
-        }
-        Spacer(Modifier.width(10.dp))
-        val f = m.file?.takeIf { m.kind == MsgKind.PHOTO }?.let { store.media(it) }
-        if (f != null) {
-            val img = remember(m.file) { Images.load(f, 120) }
-            if (img != null) { Image(img, null, Modifier.size(36.dp).clip(RoundedCornerShape(8.dp)), contentScale = ContentScale.Crop); Spacer(Modifier.width(8.dp)) }
-        }
-        AnimatedContent(targetState = m, transitionSpec = {
-            (slideInVertically { it / 2 } + fadeIn()) togetherWith (slideOutVertically { -it / 2 } + fadeOut())
-        }, label = "pin", modifier = Modifier.weight(1f)) { mm ->
-            Column {
-                Text(s["pinned_msg"] + if (pinned.size > 1) " #" + (pinned.indexOf(mm) + 1) else "",
-                    color = Color(t.accent), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
-                Text(preview(mm), color = Color(t.text), fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Spacer(Modifier.width(10.dp))
+            val f = m.file?.takeIf { m.kind == MsgKind.PHOTO }?.let { store.media(it) }
+            if (f != null) {
+                val img = remember(m.file) { Images.load(f, 120) }
+                if (img != null) { Image(img, null, Modifier.size(36.dp).clip(RoundedCornerShape(8.dp)), contentScale = ContentScale.Crop); Spacer(Modifier.width(8.dp)) }
             }
+            AnimatedContent(targetState = m, transitionSpec = {
+                (slideInVertically { it / 2 } + fadeIn()) togetherWith (slideOutVertically { -it / 2 } + fadeOut())
+            }, label = "pin", modifier = Modifier.weight(1f)) { mm ->
+                Column {
+                    Text(s["pinned_msg"] + if (pinned.size > 1) " #" + (pinned.indexOf(mm) + 1) else "",
+                        color = Color(t.accent), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                    Text(preview(mm), color = Color(t.text), fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+            if (pinned.size > 1) IconButton(onClick = onList) { Icon(Ic.Pin, s["pinned_list"], tint = Color(t.secondary)) }
+            else IconButton(onClick = onUnpin) { Icon(Ic.Close, s["unpin"], tint = Color(t.secondary)) }
         }
-        if (pinned.size > 1) IconButton(onClick = onList) { Icon(Ic.Pin, s["pinned_list"], tint = Color(t.secondary)) }
-        else IconButton(onClick = onUnpin) { Icon(Ic.Close, s["unpin"], tint = Color(t.secondary)) }
+    }
+    if (glass != null) {
+        GlassSurface(glass, RoundedCornerShape(18.dp), Modifier.padding(horizontal = 8.dp, vertical = 4.dp).fillMaxWidth(), blur = 20.dp) {
+            rowContent()
+        }
+    } else {
+        Box(Modifier.padding(horizontal = 8.dp, vertical = 6.dp).fillMaxWidth().glassPanel(t, RoundedCornerShape(18.dp))) {
+            rowContent()
+        }
     }
 }
 

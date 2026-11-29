@@ -131,10 +131,16 @@ fun TgTopBar(
     onSearchClose: (() -> Unit)? = null,
     searchPlaceholder: String = "",
     searchTrailing: (@Composable RowScope.() -> Unit)? = null,
+    /** Живое «жидкое стекло» (например, плавающая шапка поверх обоев и ленты чата). */
+    glass: GlassState? = null,
     actions: @Composable RowScope.() -> Unit = {}
 ) {
     val t = LocalAppTheme.current
-    Surface(color = Color(t.primary), shape = RectangleShape, shadowElevation = 0.dp) {
+    val fg = if (glass != null) Color(t.text) else Color.White
+    val subFg = if (glass != null) Color(t.secondary) else Color.White.copy(alpha = 0.7f)
+    val pillBg = if (glass != null) Color(t.text).copy(alpha = 0.08f) else Color.White.copy(alpha = 0.16f)
+    val hintFg = if (glass != null) Color(t.secondary) else Color.White.copy(alpha = 0.65f)
+    val content: @Composable () -> Unit = {
         AnimatedContent(
             targetState = searchActive && onSearchQueryChange != null,
             transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(140)) },
@@ -148,14 +154,14 @@ fun TgTopBar(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     IconButton(onClick = { onSearchClose?.invoke() }) {
-                        Icon(Ic.ArrowBack, contentDescription = null, tint = Color.White)
+                        Icon(Ic.ArrowBack, contentDescription = null, tint = fg)
                     }
                     Row(
                         Modifier
                             .weight(1f)
                             .height(38.dp)
                             .clip(RoundedCornerShape(19.dp))
-                            .background(Color.White.copy(alpha = 0.16f))
+                            .background(pillBg)
                             .padding(horizontal = 14.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -163,7 +169,7 @@ fun TgTopBar(
                             if (searchQuery.isEmpty()) {
                                 Text(
                                     searchPlaceholder,
-                                    color = Color.White.copy(alpha = 0.65f),
+                                    color = hintFg,
                                     fontSize = 15.sp,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
@@ -173,8 +179,8 @@ fun TgTopBar(
                                 value = searchQuery,
                                 onValueChange = onSearchQueryChange,
                                 singleLine = true,
-                                textStyle = TextStyle(color = Color.White, fontSize = 15.sp),
-                                cursorBrush = SolidColor(Color.White),
+                                textStyle = TextStyle(color = fg, fontSize = 15.sp),
+                                cursorBrush = SolidColor(if (glass != null) Color(t.accent) else Color.White),
                                 modifier = Modifier.fillMaxWidth().focusRequester(focusRequester)
                             )
                         }
@@ -182,7 +188,7 @@ fun TgTopBar(
                             Icon(
                                 Ic.Close,
                                 contentDescription = null,
-                                tint = Color.White.copy(alpha = 0.85f),
+                                tint = fg.copy(alpha = 0.85f),
                                 modifier = Modifier
                                     .size(20.dp)
                                     .clip(CircleShape)
@@ -199,22 +205,31 @@ fun TgTopBar(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     if (onBack != null) IconButton(onClick = onBack) {
-                        Icon(Ic.ArrowBack, contentDescription = null, tint = Color.White)
+                        Icon(Ic.ArrowBack, contentDescription = null, tint = fg)
                     } else Spacer(Modifier.width(12.dp))
                     if (leading != null) { leading(); Spacer(Modifier.width(10.dp)) }
                     Column(Modifier.weight(1f).then(if (onTitleClick != null) Modifier.clickable(onClick = onTitleClick) else Modifier)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             if (titleContent != null) titleContent()
-                            else Text(title, color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.SemiBold,
+                            else Text(title, color = fg, fontSize = 19.sp, fontWeight = FontWeight.SemiBold,
                                 maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                             titleBadge?.invoke()
                         }
                         if (subtitleContent != null) subtitleContent()
-                        else if (subtitle != null) Text(subtitle, color = Color.White.copy(alpha = 0.7f), fontSize = 13.sp, maxLines = 1)
+                        else if (subtitle != null) Text(subtitle, color = subFg, fontSize = 13.sp, maxLines = 1)
                     }
                     actions()
                 }
             }
+        }
+    }
+    if (glass != null) {
+        GlassSurface(glass, RoundedCornerShape(24.dp), Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp), blur = 24.dp) {
+            content()
+        }
+    } else {
+        Surface(color = Color(t.primary), shape = RectangleShape, shadowElevation = 0.dp) {
+            content()
         }
     }
 }

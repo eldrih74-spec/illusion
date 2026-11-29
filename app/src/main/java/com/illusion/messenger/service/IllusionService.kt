@@ -10,6 +10,14 @@ import android.os.Build
 import android.os.IBinder
 import androidx.core.content.ContextCompat
 import com.illusion.messenger.notify.Notifier
+import com.illusion.messenger.update.UpdateChecker
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 
 /**
  * Фоновая служба: держит процесс живым, чтобы P2P-узел принимал сообщения при закрытом приложении.
@@ -19,6 +27,18 @@ class IllusionService : Service() {
     private var wifiLock: WifiManager.WifiLock? = null
     private var inCall = false
     private var callVideo = false
+    private val svcScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    override fun onCreate() {
+        super.onCreate()
+        svcScope.launch {
+            delay(4_000L)
+            while (isActive) {
+                runCatching { UpdateChecker.checkAndNotify(applicationContext) }
+                delay(30 * 60 * 1000L)
+            }
+        }
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -49,6 +69,7 @@ class IllusionService : Service() {
     }
 
     override fun onDestroy() {
+        svcScope.cancel()
         runCatching { wifiLock?.release() }
         super.onDestroy()
     }

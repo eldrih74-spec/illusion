@@ -75,38 +75,49 @@ fun SelectCheck(visible: Boolean, checked: Boolean) {
 
 /** Шапка в режиме выделения: ✕, «Выбрано: N», быстрые действия. */
 @Composable
-fun SelectionTopBar(count: Int, canReply: Boolean, canCopy: Boolean, onClose: () -> Unit, onReply: () -> Unit, onCopy: () -> Unit) {
+fun SelectionTopBar(count: Int, canReply: Boolean, canCopy: Boolean, glass: GlassState? = null, onClose: () -> Unit, onReply: () -> Unit, onCopy: () -> Unit) {
     val t = LocalAppTheme.current
     val s = LocalStrings.current
-    Surface(color = Color(t.primary), shape = RectangleShape, shadowElevation = 0.dp) {
+    val fg = if (glass != null) Color(t.text) else Color.White
+    val rowContent: @Composable () -> Unit = {
         Row(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onClose) { Icon(Ic.Close, null, tint = Color.White) }
-            Text(s["selected_n"] + ": " + count, color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-            if (canReply) IconButton(onClick = onReply) { Icon(Ic.Reply, s["reply"], tint = Color.White) }
-            if (canCopy) IconButton(onClick = onCopy) { Icon(Ic.ContentCopy, s["copy"], tint = Color.White) }
+            IconButton(onClick = onClose) { Icon(Ic.Close, null, tint = fg) }
+            Text(s["selected_n"] + ": " + count, color = fg, fontSize = 19.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+            if (canReply) IconButton(onClick = onReply) { Icon(Ic.Reply, s["reply"], tint = fg) }
+            if (canCopy) IconButton(onClick = onCopy) { Icon(Ic.ContentCopy, s["copy"], tint = fg) }
+        }
+    }
+    if (glass != null) {
+        GlassSurface(glass, RoundedCornerShape(24.dp), Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp), blur = 24.dp) {
+            rowContent()
+        }
+    } else {
+        Surface(color = Color(t.primary), shape = RectangleShape, shadowElevation = 0.dp) {
+            rowContent()
         }
     }
 }
 
 /** Низ экрана в режиме выделения: две большие стеклянные кнопки «Удалить» и «Переслать». */
 @Composable
-fun SelectionBottomBar(canForward: Boolean, onDelete: () -> Unit, onForward: () -> Unit) {
+fun SelectionBottomBar(canForward: Boolean, glass: GlassState? = null, onDelete: () -> Unit, onForward: () -> Unit) {
     val t = LocalAppTheme.current
     val s = LocalStrings.current
     Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        BigAction(Ic.Delete, s["delete"], MenuColors.Delete, Modifier.weight(1f), onDelete)
-        if (canForward) BigAction(Ic.Forward, s["forward"], Color(t.accent), Modifier.weight(1f), onForward)
+        BigAction(Ic.Delete, s["delete"], MenuColors.Delete, glass, Modifier.weight(1f), onDelete)
+        if (canForward) BigAction(Ic.Forward, s["forward"], Color(t.accent), glass, Modifier.weight(1f), onForward)
     }
 }
 
 @Composable
-private fun BigAction(icon: ImageVector, label: String, tint: Color, modifier: Modifier, onClick: () -> Unit) {
-    val t = LocalAppTheme.current
-    Row(modifier.glassPanel(t, RoundedCornerShape(26.dp)).clickable(onClick = onClick).padding(vertical = 13.dp),
-        horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-        Icon(icon, null, tint = tint, modifier = Modifier.size(21.dp))
-        Spacer(Modifier.width(8.dp))
-        Text(label, color = tint, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+private fun BigAction(icon: ImageVector, label: String, tint: Color, glass: GlassState?, modifier: Modifier, onClick: () -> Unit) {
+    GlassSurface(glass, RoundedCornerShape(26.dp), modifier = modifier, blur = 22.dp) {
+        Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 13.dp),
+            horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+            Icon(icon, null, tint = tint, modifier = Modifier.size(21.dp))
+            Spacer(Modifier.width(8.dp))
+            Text(label, color = tint, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+        }
     }
 }
 

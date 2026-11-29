@@ -27,6 +27,7 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -134,6 +135,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -554,159 +556,56 @@ private fun ChatScreenBody(nav: Nav, peerId: String) {
     }
 
     var boxOrigin by remember { mutableStateOf(Offset.Zero) }
+    val chatGlass = rememberGlassState()
+    var topChromePx by remember { mutableIntStateOf(0) }
+    var bottomChromePx by remember { mutableIntStateOf(0) }
+    val topInset = with(density) { topChromePx.toDp() }
+    val bottomInset = with(density) { bottomChromePx.toDp() }
+
     Box(Modifier.fillMaxSize().background(Color(t.chatBg)).onGloballyPositioned { boxOrigin = it.boundsInRoot().topLeft }) {
-        // Анимация сезонной темы (снег и т.п.) теперь рисуется одним общим слоем на весь экран
-        // в MainActivity, поверх вообще всего, включая обои этого чата — свой локальный слой тут не нужен.
-        val wp = app.themes.wallpaperFor(peerId)
-        if (wp != null) {
-            val img = remember(wp.absolutePath) { Images.load(wp, 1920) }
-            // Эффект параллакса: обои сдвигаются медленнее самого списка сообщений, создавая ощущение глубины,
-            // плюс лёгкий масштаб, чтобы при сдвиге не было видно края картинки.
-            val parallaxY = listState.firstVisibleItemScrollOffset * 0.08f + listState.firstVisibleItemIndex * 2.5f
-            if (img != null) Image(img, null,
-                Modifier.fillMaxSize().graphicsLayer { translationY = parallaxY.coerceIn(-80f, 80f); scaleX = 1.06f; scaleY = 1.06f },
-                contentScale = ContentScale.Crop)
-            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = app.themes.dimFor(peerId))))
-        }
         val menuBlur by animateDpAsState(if (menuFor != null) 14.dp else 0.dp, label = "menuBlur")
-        Column(Modifier.fillMaxSize().then(if (menuBlur > 0.dp) Modifier.blur(menuBlur) else Modifier)) {
-            if (selecting) SelectionTopBar(
-                count = selMsgs.size,
-                canReply = selMsgs.size == 1 && group?.left != true && selMsgs[0].kind != MsgKind.CALL,
-                canCopy = selMsgs.all { it.kind == MsgKind.TEXT },
-                onClose = { selected.clear() },
-                onReply = { replyTo = selMsgs[0]; editing = null; selected.clear(); keyboard?.show() },
-                onCopy = {
-                    val txt = if (selMsgs.size == 1) selMsgs[0].text
-                              else selMsgs.sortedBy { it.ts }.joinToString("\n\n") { "[" + formatTime(it.ts) + "] " + authorOf(it) + ": " + it.text }
-                    copyToClipboard(ctx, txt); toast(ctx, s["copied"]); selected.clear()
+        Box(Modifier.fillMaxSize().then(if (menuBlur > 0.dp) Modifier.blur(menuBlur) else Modifier)) {
+            // 1. Фон и лента сообщений помечаются glassSource(chatGlass), чтобы верхняя шапка,
+            // закреплённое сообщение и нижний чат-бар размывали всё, что прокручивается под ними.
+            Box(Modifier.fillMaxSize().glassSource(chatGlass)) {
+                val wp = app.themes.wallpaperFor(peerId)
+                if (wp != null) {
+                    val img = remember(wp.absolutePath) { Images.load(wp, 1920) }
+                    // Эффект параллакса: обои сдвигаются медленнее самого списка сообщений, создавая ощущение глубины,
+                    // плюс лёгкий масштаб, чтобы при сдвиге не было видно края картинки.
+                    val parallaxY = listState.firstVisibleItemScrollOffset * 0.08f + listState.firstVisibleItemIndex * 2.5f
+                    if (img != null) Image(img, null,
+                        Modifier.fillMaxSize().graphicsLayer { translationY = parallaxY.coerceIn(-80f, 80f); scaleX = 1.06f; scaleY = 1.06f },
+                        contentScale = ContentScale.Crop)
+                    Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = app.themes.dimFor(peerId))))
                 }
-            ) else TgTopBar(
-                title = peerName + if (peer?.verified == true) " ✔" else "",
-                titleBadge = { NameBadge(peerId, 22.dp) },
-                subtitle = when {
-                    isTyping -> activityText(peerId, isGroup, s)
-                    isGroup -> s["members_count"] + ": " + (group?.members?.size ?: 0)
-                    online -> s["online"]
-                    else -> s["offline"]
-                } + (if ((group?.disappearSec ?: peer?.disappearSec ?: 0) > 0) "  ⏱" else "") +
-                    (if (Notifier.isMuted(peerId)) "  🔕" else ""),
-                onBack = { nav.back() },
-                onTitleClick = { if (isGroup) nav.go(Screen.GroupInfo(peerId)) else nav.go(Screen.UserProfile(peerId)) },
-                subtitleContent = if (isTyping) ({
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        ActivityLine(peerId, isGroup, s, Color.White.copy(alpha = 0.9f), 13.sp, Modifier.weight(1f, fill = false))
-                        if ((group?.disappearSec ?: peer?.disappearSec ?: 0) > 0) Text("  ⏱", color = Color.White.copy(alpha = 0.7f), fontSize = 13.sp)
-                        if (Notifier.isMuted(peerId)) Text("  🔕", color = Color.White.copy(alpha = 0.7f), fontSize = 13.sp)
-                    }
-                }) else null,
-                leading = {
-                    Box(Modifier.clickable { if (isGroup) nav.go(Screen.GroupInfo(peerId)) else nav.go(Screen.UserProfile(peerId)) }) {
-                        Avatar(peerName, peerId, 38.dp)
-                    }
-                },
-                searchActive = searchMode,
-                searchQuery = query,
-                onSearchQueryChange = { query = it },
-                onSearchClose = { searchMode = false; query = ""; highlightId = null },
-                searchPlaceholder = s["search_in_chat"],
-                searchTrailing = {
-                    if (query.isNotBlank()) {
-                        Text(
-                            text = if (searchMatches.isEmpty()) "0/0" else "${matchIdx + 1}/${searchMatches.size}",
-                            color = Color.White.copy(alpha = 0.85f),
-                            fontSize = 13.sp,
-                            modifier = Modifier.padding(horizontal = 6.dp)
-                        )
-                        IconButton(onClick = { jumpMatch(1) }, enabled = searchMatches.isNotEmpty()) {
-                            Icon(Icons.Filled.KeyboardArrowUp, null, tint = Color.White.copy(alpha = if (searchMatches.isNotEmpty()) 1f else 0.4f))
-                        }
-                        IconButton(onClick = { jumpMatch(-1) }, enabled = searchMatches.isNotEmpty()) {
-                            Icon(Icons.Filled.KeyboardArrowDown, null, tint = Color.White.copy(alpha = if (searchMatches.isNotEmpty()) 1f else 0.4f))
-                        }
-                    } else {
-                        Spacer(Modifier.width(8.dp))
-                    }
-                },
-                actions = {
-                    if (keyWarning != null) IconButton(onClick = { showInfo = true }) {
-                        Icon(Ic.Warning, null, tint = Color(0xFFFFC107))
-                    }
-                    if (!isGroup) IconButton(onClick = { call(false) }) { Icon(Ic.Call, s["audio_call"], tint = Color.White) }
-                    Box {
-                        IconButton(onClick = { chatMenu = true }) { Icon(Ic.MoreVert, null, tint = Color.White) }
-                        DropdownMenu(expanded = chatMenu, onDismissRequest = { chatMenu = false }) {
-                            if (!isGroup) DropdownMenuItem(text = { Text(s["video_call"]) }, leadingIcon = { Icon(Ic.Videocam, null) },
-                                onClick = { chatMenu = false; call(true) })
-                            DropdownMenuItem(text = { Text(s["search_in_chat"]) }, leadingIcon = { Icon(Ic.Search, null) },
-                                onClick = { chatMenu = false; searchMode = true; query = "" })
-                            DropdownMenuItem(text = { Text(s["disappearing"]) }, leadingIcon = { Icon(Ic.Timer, null) },
-                                onClick = { chatMenu = false; showTimer = true })
-                            DropdownMenuItem(text = { Text(s["chat_look"]) }, leadingIcon = { Icon(Ic.Palette, null) },
-                                onClick = { chatMenu = false; nav.go(Screen.ChatLook(peerId)) })
-                            val mutedNow = Notifier.isMuted(peerId)
-                            DropdownMenuItem(text = { Text(if (mutedNow) s["unmute"] else s["mute_title"]) },
-                                leadingIcon = { Icon(if (mutedNow) Ic.Notifications else Ic.NotificationsOff, null) },
-                                onClick = {
-                                    chatMenu = false
-                                    if (mutedNow) { Notifier.unmute(ctx, peerId); toast(ctx, s["unmute_done"]) } else showMute = true
-                                })
-                            DropdownMenuItem(text = { Text(s["chat_sound"]) }, leadingIcon = { Icon(Ic.MusicNote, null) },
-                                onClick = { chatMenu = false; showChatSound = true })
-                            if (!isGroup) DropdownMenuItem(text = { Text(s["view_profile"]) }, leadingIcon = { Icon(Ic.AccountCircle, null) },
-                                onClick = { chatMenu = false; nav.go(Screen.UserProfile(peerId)) })
-                            if (isGroup) DropdownMenuItem(text = { Text(s["group_info"]) }, leadingIcon = { Icon(Ic.Group, null) },
-                                onClick = { chatMenu = false; nav.go(Screen.GroupInfo(peerId)) })
-                            else DropdownMenuItem(text = { Text(s["safety_code"]) }, leadingIcon = { Icon(Ic.Lock, null) },
-                                onClick = { chatMenu = false; showInfo = true })
-                        }
-                    }
-                }
-            )
-            if (pinned.isNotEmpty() && !searchMode) {
-                val shown = pinIndex.coerceIn(0, pinned.lastIndex)
-                PinnedBar(pinned, shown, preview = { node.preview(it, s) },
-                    onClick = {
-                        jumpTo(pinned[shown].id)
-                        // следующее нажатие — к предыдущему закреплённому, после самого старого — снова к последнему
-                        pinIndex = if (shown == 0) pinned.lastIndex else shown - 1
-                    },
-                    onList = { showPinList = true },
-                    onUnpin = { node.pin(peerId, pinned[shown].id, on = false, forAll = true) })
-            }
-            if (keyWarning != null) Surface(color = Color(0xFFB71C1C)) {
-                Column(Modifier.fillMaxWidth().padding(12.dp)) {
-                    Text(s["key_changed"], color = Color.White, fontSize = 14.sp)
-                    TextButton(onClick = { store.acceptNewKey(peerId); node.reconnect(peerId) }) {
-                        Text(s["accept_key"], color = Color.White, fontWeight = FontWeight.Bold)
-                    }
-                }
-            }
 
-            val rev = remember(msgs) { msgs.asReversed() }
-            val floatingDate by remember(rev, s) {
-                derivedStateOf {
-                    val topIdx = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: return@derivedStateOf null
-                    val ts = rev.getOrNull(topIdx)?.ts ?: return@derivedStateOf null
-                    val nowCal = Calendar.getInstance()
-                    val msgCal = Calendar.getInstance().apply { timeInMillis = ts }
-                    val yestCal = Calendar.getInstance().apply { add(Calendar.DAY_OF_YEAR, -1) }
-                    when {
-                        nowCal.get(Calendar.YEAR) == msgCal.get(Calendar.YEAR) &&
-                            nowCal.get(Calendar.DAY_OF_YEAR) == msgCal.get(Calendar.DAY_OF_YEAR) -> s["today"]
-                        yestCal.get(Calendar.YEAR) == msgCal.get(Calendar.YEAR) &&
-                            yestCal.get(Calendar.DAY_OF_YEAR) == msgCal.get(Calendar.DAY_OF_YEAR) -> s["yesterday"]
-                        else -> SimpleDateFormat("d MMMM", Locale.getDefault()).format(Date(ts))
+                val rev = remember(msgs) { msgs.asReversed() }
+                val floatingDate by remember(rev, s) {
+                    derivedStateOf {
+                        val topIdx = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: return@derivedStateOf null
+                        val ts = rev.getOrNull(topIdx)?.ts ?: return@derivedStateOf null
+                        val nowCal = Calendar.getInstance()
+                        val msgCal = Calendar.getInstance().apply { timeInMillis = ts }
+                        val yestCal = Calendar.getInstance().apply { add(Calendar.DAY_OF_YEAR, -1) }
+                        when {
+                            nowCal.get(Calendar.YEAR) == msgCal.get(Calendar.YEAR) &&
+                                nowCal.get(Calendar.DAY_OF_YEAR) == msgCal.get(Calendar.DAY_OF_YEAR) -> s["today"]
+                            yestCal.get(Calendar.YEAR) == msgCal.get(Calendar.YEAR) &&
+                                yestCal.get(Calendar.DAY_OF_YEAR) == msgCal.get(Calendar.DAY_OF_YEAR) -> s["yesterday"]
+                            else -> SimpleDateFormat("d MMMM", Locale.getDefault()).format(Date(ts))
+                        }
                     }
                 }
-            }
 
-            Box(Modifier.weight(1f).fillMaxWidth()) {
                 LazyColumn(
                     Modifier.fillMaxSize(),
                     state = listState,
                     reverseLayout = true,
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
+                    contentPadding = PaddingValues(
+                        start = 8.dp, end = 8.dp,
+                        top = topInset + 6.dp, bottom = bottomInset + 6.dp
+                    )
                 ) {
                     itemsIndexed(rev, key = { _, m -> m.id }) { idx, m ->
                         val isSel = m.id in selected
@@ -747,134 +646,285 @@ private fun ChatScreenBody(nav: Nav, peerId: String) {
                         }
                     }
                 }
+
                 androidx.compose.animation.AnimatedVisibility(
                     visible = listState.isScrollInProgress && floatingDate != null,
                     enter = fadeIn(),
                     exit = fadeOut(),
-                    modifier = Modifier.align(Alignment.TopCenter).padding(top = 8.dp)
+                    modifier = Modifier.align(Alignment.TopCenter).padding(top = topInset + 8.dp)
                 ) {
-                    Surface(shape = CircleShape, color = Color.Black.copy(alpha = 0.45f)) {
+                    GlassSurface(chatGlass, CircleShape, blur = 18.dp) {
                         Text(
                             floatingDate.orEmpty(),
-                            color = Color.White,
+                            color = Color(t.text),
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Medium,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
                         )
                     }
                 }
             }
 
-            // Панель ответа / редактирования
-            val bar = editing ?: replyTo
-            if (bar != null && !selecting) Surface(color = Color(t.background)) {
-                Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(if (editing != null) Ic.Edit else Ic.Reply, null, tint = Color(t.accent))
-                    Spacer(Modifier.width(10.dp))
-                    Box(Modifier.width(2.dp).height(34.dp).background(Color(t.accent)))
-                    Spacer(Modifier.width(8.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text(if (editing != null) s["editing"] else nameOf(bar),
-                            color = Color(t.accent), fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-                        Text(node.preview(bar, s), color = Color(t.secondary), fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            // 2. Плавающий стеклянный верх чата (шапка + закреплённое сообщение)
+            Column(
+                Modifier.align(Alignment.TopCenter).fillMaxWidth().onSizeChanged { topChromePx = it.height }
+            ) {
+                if (selecting) SelectionTopBar(
+                    count = selMsgs.size,
+                    canReply = selMsgs.size == 1 && group?.left != true && selMsgs[0].kind != MsgKind.CALL,
+                    canCopy = selMsgs.all { it.kind == MsgKind.TEXT },
+                    glass = chatGlass,
+                    onClose = { selected.clear() },
+                    onReply = { replyTo = selMsgs[0]; editing = null; selected.clear(); keyboard?.show() },
+                    onCopy = {
+                        val txt = if (selMsgs.size == 1) selMsgs[0].text
+                                  else selMsgs.sortedBy { it.ts }.joinToString("\n\n") { "[" + formatTime(it.ts) + "] " + authorOf(it) + ": " + it.text }
+                        copyToClipboard(ctx, txt); toast(ctx, s["copied"]); selected.clear()
                     }
-                    IconButton(onClick = {
-                        if (editing != null) text = TextFieldValue("")
-                        editing = null; replyTo = null
-                    }) { Icon(Ic.Close, null, tint = Color(t.secondary)) }
+                ) else TgTopBar(
+                    title = peerName + if (peer?.verified == true) " ✔" else "",
+                    titleBadge = { NameBadge(peerId, 22.dp) },
+                    subtitle = when {
+                        isTyping -> activityText(peerId, isGroup, s)
+                        isGroup -> s["members_count"] + ": " + (group?.members?.size ?: 0)
+                        online -> s["online"]
+                        else -> s["offline"]
+                    } + (if ((group?.disappearSec ?: peer?.disappearSec ?: 0) > 0) "  ⏱" else "") +
+                        (if (Notifier.isMuted(peerId)) "  🔕" else ""),
+                    onBack = { nav.back() },
+                    onTitleClick = { if (isGroup) nav.go(Screen.GroupInfo(peerId)) else nav.go(Screen.UserProfile(peerId)) },
+                    subtitleContent = if (isTyping) ({
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            ActivityLine(peerId, isGroup, s, Color(t.accent), 13.sp, Modifier.weight(1f, fill = false))
+                            if ((group?.disappearSec ?: peer?.disappearSec ?: 0) > 0) Text("  ⏱", color = Color(t.secondary), fontSize = 13.sp)
+                            if (Notifier.isMuted(peerId)) Text("  🔕", color = Color(t.secondary), fontSize = 13.sp)
+                        }
+                    }) else null,
+                    leading = {
+                        Box(Modifier.clickable { if (isGroup) nav.go(Screen.GroupInfo(peerId)) else nav.go(Screen.UserProfile(peerId)) }) {
+                            Avatar(peerName, peerId, 38.dp)
+                        }
+                    },
+                    searchActive = searchMode,
+                    searchQuery = query,
+                    onSearchQueryChange = { query = it },
+                    onSearchClose = { searchMode = false; query = ""; highlightId = null },
+                    searchPlaceholder = s["search_in_chat"],
+                    searchTrailing = {
+                        if (query.isNotBlank()) {
+                            Text(
+                                text = if (searchMatches.isEmpty()) "0/0" else "${matchIdx + 1}/${searchMatches.size}",
+                                color = Color(t.secondary),
+                                fontSize = 13.sp,
+                                modifier = Modifier.padding(horizontal = 6.dp)
+                            )
+                            IconButton(onClick = { jumpMatch(1) }, enabled = searchMatches.isNotEmpty()) {
+                                Icon(Icons.Filled.KeyboardArrowUp, null, tint = Color(t.text).copy(alpha = if (searchMatches.isNotEmpty()) 1f else 0.35f))
+                            }
+                            IconButton(onClick = { jumpMatch(-1) }, enabled = searchMatches.isNotEmpty()) {
+                                Icon(Icons.Filled.KeyboardArrowDown, null, tint = Color(t.text).copy(alpha = if (searchMatches.isNotEmpty()) 1f else 0.35f))
+                            }
+                        } else {
+                            Spacer(Modifier.width(8.dp))
+                        }
+                    },
+                    glass = chatGlass,
+                    actions = {
+                        if (keyWarning != null) IconButton(onClick = { showInfo = true }) {
+                            Icon(Ic.Warning, null, tint = Color(0xFFFFC107))
+                        }
+                        if (!isGroup) IconButton(onClick = { call(false) }) { Icon(Ic.Call, s["audio_call"], tint = Color(t.text)) }
+                        Box {
+                            IconButton(onClick = { chatMenu = true }) { Icon(Ic.MoreVert, null, tint = Color(t.text)) }
+                            DropdownMenu(expanded = chatMenu, onDismissRequest = { chatMenu = false }) {
+                                if (!isGroup) DropdownMenuItem(text = { Text(s["video_call"]) }, leadingIcon = { Icon(Ic.Videocam, null) },
+                                    onClick = { chatMenu = false; call(true) })
+                                DropdownMenuItem(text = { Text(s["search_in_chat"]) }, leadingIcon = { Icon(Ic.Search, null) },
+                                    onClick = { chatMenu = false; searchMode = true; query = "" })
+                                DropdownMenuItem(text = { Text(s["disappearing"]) }, leadingIcon = { Icon(Ic.Timer, null) },
+                                    onClick = { chatMenu = false; showTimer = true })
+                                DropdownMenuItem(text = { Text(s["chat_look"]) }, leadingIcon = { Icon(Ic.Palette, null) },
+                                    onClick = { chatMenu = false; nav.go(Screen.ChatLook(peerId)) })
+                                val mutedNow = Notifier.isMuted(peerId)
+                                DropdownMenuItem(text = { Text(if (mutedNow) s["unmute"] else s["mute_title"]) },
+                                    leadingIcon = { Icon(if (mutedNow) Ic.Notifications else Ic.NotificationsOff, null) },
+                                    onClick = {
+                                        chatMenu = false
+                                        if (mutedNow) { Notifier.unmute(ctx, peerId); toast(ctx, s["unmute_done"]) } else showMute = true
+                                    })
+                                DropdownMenuItem(text = { Text(s["chat_sound"]) }, leadingIcon = { Icon(Ic.MusicNote, null) },
+                                    onClick = { chatMenu = false; showChatSound = true })
+                                if (!isGroup) DropdownMenuItem(text = { Text(s["view_profile"]) }, leadingIcon = { Icon(Ic.AccountCircle, null) },
+                                    onClick = { chatMenu = false; nav.go(Screen.UserProfile(peerId)) })
+                                if (isGroup) DropdownMenuItem(text = { Text(s["group_info"]) }, leadingIcon = { Icon(Ic.Group, null) },
+                                    onClick = { chatMenu = false; nav.go(Screen.GroupInfo(peerId)) })
+                                else DropdownMenuItem(text = { Text(s["safety_code"]) }, leadingIcon = { Icon(Ic.Lock, null) },
+                                    onClick = { chatMenu = false; showInfo = true })
+                            }
+                        }
+                    }
+                )
+                if (pinned.isNotEmpty() && !searchMode) {
+                    val shown = pinIndex.coerceIn(0, pinned.lastIndex)
+                    PinnedBar(pinned, shown, preview = { node.preview(it, s) },
+                        glass = chatGlass,
+                        onClick = {
+                            jumpTo(pinned[shown].id)
+                            // следующее нажатие — к предыдущему закреплённому, после самого старого — снова к последнему
+                            pinIndex = if (shown == 0) pinned.lastIndex else shown - 1
+                        },
+                        onList = { showPinList = true },
+                        onUnpin = { node.pin(peerId, pinned[shown].id, on = false, forAll = true) })
+                }
+                if (keyWarning != null) Surface(color = Color(0xFFB71C1C)) {
+                    Column(Modifier.fillMaxWidth().padding(12.dp)) {
+                        Text(s["key_changed"], color = Color.White, fontSize = 14.sp)
+                        TextButton(onClick = { store.acceptNewKey(peerId); node.reconnect(peerId) }) {
+                            Text(s["accept_key"], color = Color.White, fontWeight = FontWeight.Bold)
+                        }
+                    }
                 }
             }
 
-            emojiTrigger?.let { (_, query) -> EmojiSearchRow(query) { pick -> insertEmojiToken(pick) } }
-
-            if (selecting) {
-                SelectionBottomBar(canForward = selMsgs.none { it.kind == MsgKind.CALL },
-                    onDelete = { deleteMany = true }, onForward = { forwardList = selMsgs })
-            } else if (group?.left == true) {
-                Surface(color = Color(t.background)) {
-                    Text(s["group_left"], color = Color(t.secondary), modifier = Modifier.fillMaxWidth().padding(16.dp))
-                }
-            } else {
-                GlassSurface(
-                    state = null,
-                    shape = RoundedCornerShape(26.dp),
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
-                ) {
-                    Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(horizontal = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.weight(1f)) {
-                            if (recording) {
-                                // Полоска записи: красная точка, время, подсказка или «Отмена»
-                                val blink by rememberInfiniteTransition(label = "rec").animateFloat(
-                                    1f, 0.2f, infiniteRepeatable(tween(600), RepeatMode.Reverse), label = "dot")
-                                Row(Modifier.fillMaxWidth().padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    Box(Modifier.size(10.dp).graphicsLayer { alpha = blink }.clip(CircleShape).background(Color(0xFFE53935)))
+            // 3. Плавающий стеклянный чат-бар (ответ/правка + подсказки эмодзи + поле ввода + панель стикеров)
+            Column(
+                Modifier.align(Alignment.BottomCenter).fillMaxWidth().navigationBarsPadding()
+                    .onSizeChanged { bottomChromePx = it.height }
+            ) {
+                if (selecting) {
+                    SelectionBottomBar(
+                        canForward = selMsgs.none { it.kind == MsgKind.CALL },
+                        glass = chatGlass,
+                        onDelete = { deleteMany = true },
+                        onForward = { forwardList = selMsgs }
+                    )
+                } else if (group?.left == true) {
+                    GlassSurface(
+                        state = chatGlass,
+                        shape = RoundedCornerShape(24.dp),
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
+                        blur = 24.dp
+                    ) {
+                        Text(s["group_left"], color = Color(t.secondary), modifier = Modifier.fillMaxWidth().padding(16.dp))
+                    }
+                } else {
+                    val bar = editing ?: replyTo
+                    val hasAttachments = bar != null || emojiTrigger != null
+                    GlassSurface(
+                        state = chatGlass,
+                        shape = RoundedCornerShape(if (hasAttachments) 24.dp else 28.dp),
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
+                        blur = 26.dp
+                    ) {
+                        Column(Modifier.fillMaxWidth()) {
+                            if (bar != null) {
+                                Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(if (editing != null) Ic.Edit else Ic.Reply, null, tint = Color(t.accent))
+                                    Spacer(Modifier.width(10.dp))
+                                    Box(Modifier.width(2.5.dp).height(34.dp).clip(CircleShape).background(Color(t.accent)))
                                     Spacer(Modifier.width(8.dp))
-                                    Text(formatDuration(recElapsed), color = Color(t.text), fontFamily = FontFamily.Monospace)
-                                    Spacer(Modifier.width(12.dp))
-                                    if (recLocked) {
-                                        Spacer(Modifier.weight(1f))
-                                        TextButton(onClick = { cancelRecording() }) { Text(s["cancel"], color = Color(0xFFE53935)) }
-                                    } else {
-                                        val k = (1f + recDragX / recCancelPx).coerceIn(0f, 1f)
-                                        Text("‹ " + s["slide_cancel"], color = Color(t.secondary), fontSize = 14.sp, maxLines = 1,
-                                            modifier = Modifier.weight(1f).graphicsLayer { translationX = recDragX * 0.5f; alpha = k })
+                                    Column(Modifier.weight(1f)) {
+                                        Text(if (editing != null) s["editing"] else nameOf(bar),
+                                            color = Color(t.accent), fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                                        Text(node.preview(bar, s), color = Color(t.secondary), fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                    IconButton(onClick = {
+                                        if (editing != null) text = TextFieldValue("")
+                                        editing = null; replyTo = null
+                                    }) { Icon(Ic.Close, null, tint = Color(t.secondary)) }
+                                }
+                                Box(Modifier.fillMaxWidth().height(0.6.dp).background(Color(t.text).copy(alpha = 0.08f)))
+                            }
+
+                            emojiTrigger?.let { (_, query) ->
+                                EmojiSearchRow(query) { pick -> insertEmojiToken(pick) }
+                                Box(Modifier.fillMaxWidth().height(0.6.dp).background(Color(t.text).copy(alpha = 0.08f)))
+                            }
+
+                            Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(horizontal = 4.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Box(Modifier.weight(1f)) {
+                                    if (recording) {
+                                        // Полоска записи: красная точка, время, подсказка или «Отмена»
+                                        val blink by rememberInfiniteTransition(label = "rec").animateFloat(
+                                            1f, 0.2f, infiniteRepeatable(tween(600), RepeatMode.Reverse), label = "dot")
+                                        Row(Modifier.fillMaxWidth().padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                            Box(Modifier.size(10.dp).graphicsLayer { alpha = blink }.clip(CircleShape).background(Color(0xFFE53935)))
+                                            Spacer(Modifier.width(8.dp))
+                                            Text(formatDuration(recElapsed), color = Color(t.text), fontFamily = FontFamily.Monospace)
+                                            Spacer(Modifier.width(12.dp))
+                                            if (recLocked) {
+                                                Spacer(Modifier.weight(1f))
+                                                TextButton(onClick = { cancelRecording() }) { Text(s["cancel"], color = Color(0xFFE53935)) }
+                                            } else {
+                                                val k = (1f + recDragX / recCancelPx).coerceIn(0f, 1f)
+                                                Text("‹ " + s["slide_cancel"], color = Color(t.secondary), fontSize = 14.sp, maxLines = 1,
+                                                    modifier = Modifier.weight(1f).graphicsLayer { translationX = recDragX * 0.5f; alpha = k })
+                                            }
+                                        }
+                                    } else Row(verticalAlignment = Alignment.CenterVertically) {
+                                        IconButton(onClick = {
+                                            panel = !panel
+                                            if (panel) keyboard?.hide() else keyboard?.show()
+                                        }) {
+                                            Icon(if (panel) Ic.Keyboard else Ic.EmojiEmotions, null, tint = Color(t.secondary))
+                                        }
+                                        TextField(
+                                            value = text,
+                                            onValueChange = { text = it },
+                                            placeholder = { Text(s["message_hint"], color = Color(t.secondary)) },
+                                            maxLines = 5,
+                                            // Новое сообщение и каждое предложение — с заглавной буквы
+                                            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+                                            modifier = Modifier.weight(1f),
+                                            colors = TextFieldDefaults.colors(
+                                                focusedContainerColor = Color.Transparent, unfocusedContainerColor = Color.Transparent,
+                                                focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent,
+                                                focusedTextColor = Color(t.text), unfocusedTextColor = Color(t.text),
+                                                cursorColor = Color(t.accent)
+                                            )
+                                        )
+                                        if (text.text.isBlank() && editing == null) {
+                                            IconButton(onClick = { attachMenu = true }) { Icon(Ic.AttachFile, s["attach"], tint = Color(t.secondary)) }
+                                            IconButton(onClick = { recordVideo() }) { Icon(Ic.Videocam, null, tint = Color(t.secondary)) }
+                                        }
                                     }
                                 }
-                            } else Row(verticalAlignment = Alignment.CenterVertically) {
-                                IconButton(onClick = {
-                                    panel = !panel
-                                    if (panel) keyboard?.hide() else keyboard?.show()
-                                }) {
-                                    Icon(if (panel) Ic.Keyboard else Ic.EmojiEmotions, null, tint = Color(t.secondary))
-                                }
-                                TextField(
-                                    value = text,
-                                    onValueChange = { text = it },
-                                    placeholder = { Text(s["message_hint"]) },
-                                    maxLines = 5,
-                                    // Новое сообщение и каждое предложение — с заглавной буквы
-                                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
-                                    modifier = Modifier.weight(1f),
-                                    colors = TextFieldDefaults.colors(
-                                        focusedContainerColor = Color.Transparent, unfocusedContainerColor = Color.Transparent,
-                                        focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent,
-                                        focusedTextColor = Color(t.text), unfocusedTextColor = Color(t.text),
-                                        cursorColor = Color(t.accent)
-                                    )
-                                )
-                                if (text.text.isBlank() && editing == null) {
-                                    IconButton(onClick = { attachMenu = true }) { Icon(Ic.AttachFile, s["attach"], tint = Color(t.secondary)) }
-                                    IconButton(onClick = { recordVideo() }) { Icon(Ic.Videocam, null, tint = Color(t.secondary)) }
+                                // Правая кнопка. Микрофон остаётся тем же элементом всю запись — иначе жест оборвётся
+                                when {
+                                    recLocked -> Box(
+                                        Modifier.padding(4.dp).size(42.dp).clip(CircleShape)
+                                            .background(Brush.linearGradient(listOf(Color(t.accent), Color(t.primary))))
+                                            .clickable { stopAndSendRecording() },
+                                        contentAlignment = Alignment.Center
+                                    ) { Icon(Ic.Send, s["send"], tint = Color.White, modifier = Modifier.size(20.dp)) }
+                                    recording || (text.text.isBlank() && editing == null) -> Box(
+                                        Modifier.size(48.dp).onGloballyPositioned { micCenter = it.boundsInRoot().center }.then(micGesture),
+                                        contentAlignment = Alignment.Center
+                                    ) { Icon(Ic.Mic, s["voice_hold"], tint = if (recording) Color.Transparent else Color(t.secondary)) }
+                                    else -> Box(
+                                        Modifier.padding(end = 4.dp).size(40.dp).clip(CircleShape)
+                                            .background(Brush.linearGradient(listOf(Color(t.accent), Color(t.primary))))
+                                            .clickable { sendText() },
+                                        contentAlignment = Alignment.Center
+                                    ) { Icon(Ic.Send, s["send"], tint = Color.White, modifier = Modifier.size(20.dp)) }
                                 }
                             }
                         }
-                        // Правая кнопка. Микрофон остаётся тем же элементом всю запись — иначе жест оборвётся
-                        when {
-                            recLocked -> Box(
-                                Modifier.padding(4.dp).size(44.dp).clip(CircleShape).background(Color(t.accent)).clickable { stopAndSendRecording() },
-                                contentAlignment = Alignment.Center
-                            ) { Icon(Ic.Send, s["send"], tint = Color.White) }
-                            recording || (text.text.isBlank() && editing == null) -> Box(
-                                Modifier.size(48.dp).onGloballyPositioned { micCenter = it.boundsInRoot().center }.then(micGesture),
-                                contentAlignment = Alignment.Center
-                            ) { Icon(Ic.Mic, s["voice_hold"], tint = if (recording) Color.Transparent else Color(t.secondary)) }
-                            else -> IconButton(onClick = { sendText() }) { Icon(Ic.Send, null, tint = Color(t.accent)) }
-                        }
                     }
                 }
-            }
 
-            if (panel && !selecting) EmojiStickerPanel(
-                onTab = { panelTab = it },
-                onEmoji = { insert(it) },
-                onSticker = { file ->
-                    val src = store.media(file)
-                    if (src.exists()) node.send(peerId, MsgKind.STICKER, "",
-                        store.saveMedia(src.readBytes(), file.substringAfterLast('.', "webp")), replyTo = takeReply())
-                },
-                onCreateEmoji = { nav.go(Screen.Creator(sticker = false, packId = null)) },
-                onManageStickers = { nav.go(Screen.StickerManager) }
-            )
+                if (panel && !selecting) EmojiStickerPanel(
+                    onTab = { panelTab = it },
+                    onEmoji = { insert(it) },
+                    onSticker = { file ->
+                        val src = store.media(file)
+                        if (src.exists()) node.send(peerId, MsgKind.STICKER, "",
+                            store.saveMedia(src.readBytes(), file.substringAfterLast('.', "webp")), replyTo = takeReply())
+                    },
+                    onCreateEmoji = { nav.go(Screen.Creator(sticker = false, packId = null)) },
+                    onManageStickers = { nav.go(Screen.StickerManager) }
+                )
+            }
         }
 
         // Стеклянное меню сообщения поверх размытого чата
@@ -1783,7 +1833,7 @@ private fun EmojiSearchRow(query: String, onPick: (String) -> Unit) {
     }
     val standard = remember(query) { searchStandardEmoji(query, 24) }
     if (custom.isEmpty() && standard.isEmpty()) return
-    Surface(color = Color(t.background)) {
+    Box(Modifier.fillMaxWidth()) {
         LazyRow(
             Modifier.fillMaxWidth().padding(vertical = 6.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -1792,7 +1842,7 @@ private fun EmojiSearchRow(query: String, onPick: (String) -> Unit) {
             items(custom, key = { "c:" + it.code }) { e ->
                 val img = remember(e.file) { Images.load(store.media(e.file), 128) }
                 Box(
-                    Modifier.size(40.dp).clip(RoundedCornerShape(10.dp)).background(Color(t.bubbleIn))
+                    Modifier.size(40.dp).clip(RoundedCornerShape(10.dp)).background(Color(t.text).copy(alpha = 0.08f))
                         .clickable { onPick(":${e.code}: ") },
                     contentAlignment = Alignment.Center
                 ) { if (img != null) Image(img, e.code, Modifier.size(28.dp)) }

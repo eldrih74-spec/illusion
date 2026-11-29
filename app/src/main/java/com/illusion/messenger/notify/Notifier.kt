@@ -28,9 +28,12 @@ object Notifier {
     const val CH_MSG = "messages"
     const val CH_SVC = "service"
     const val CH_CALL = "calls"
+    const val CH_UPDATE = "updates"
     const val CALL_ID = 2
+    const val UPDATE_ID = 3
     const val SERVICE_ID = 1
     const val EXTRA_PEER = "peer"
+    const val EXTRA_UPDATE = "open_update"
 
     private fun s() = Strings(IllusionApp.instance.langs.current.strings)
 
@@ -215,14 +218,29 @@ object Notifier {
             setSound(null, null)           // мелодию играет CallManager
             enableVibration(true)
         })
+        ensureUpdateChannel(ctx)
     }
 
-    private fun openIntent(ctx: Context, peerId: String?): PendingIntent {
+    private fun ensureUpdateChannel(ctx: Context) {
+        if (Build.VERSION.SDK_INT < 26) return
+        val nm = ctx.getSystemService(NotificationManager::class.java)
+        if (nm.getNotificationChannel(CH_UPDATE) == null) {
+            nm.createNotificationChannel(NotificationChannel(CH_UPDATE, s()["updates_channel"], NotificationManager.IMPORTANCE_HIGH))
+        }
+    }
+
+    private fun openIntent(ctx: Context, peerId: String?, openUpdate: Boolean = false): PendingIntent {
         val i = Intent(ctx, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
             if (peerId != null) putExtra(EXTRA_PEER, peerId)
+            if (openUpdate) putExtra(EXTRA_UPDATE, true)
         }
-        return PendingIntent.getActivity(ctx, peerId?.hashCode() ?: 0, i,
+        val reqCode = when {
+            openUpdate -> UPDATE_ID
+            peerId != null -> peerId.hashCode()
+            else -> 0
+        }
+        return PendingIntent.getActivity(ctx, reqCode, i,
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
     }
 
@@ -344,4 +362,29 @@ object Notifier {
     }
 
     fun cancelCall(ctx: Context) = NotificationManagerCompat.from(ctx).cancel(CALL_ID)
+
+    /** Системное уведомление о выходе новой версии приложения. */
+    @SuppressLint("MissingPermission")
+    fun updateAvailable(ctx: Context, version: String, notes: String = "") {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
+        ensureUpdateChannel(ctx)
+        val str = s()
+        val body = str["update_banner_text"].replace("%s", version)
+        val b = NotificationCompat.Builder(ctx, CH_UPDATE)
+            .setSmallIcon(R.drawable.ic_notify)
+            .setColor(0xFF6FB7FF.toInt())
+            .setContentTitle(str["update_banner_title"])
+            .setContentText(body)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setAutoCancel(true)
+            .setContentIntent(openIntent(ctx, null, openUpdate = true))
+        val cleanNotes = notes.trim()
+        if (cleanNotes.isNotEmpty()) {
+            b.setStyle(NotificationCompat.BigTextStyle().bigText("$body\n\n${cleanNotes.take(400)}"))
+        }
+        NotificationManagerCompat.from(ctx).notify(UPDATE_ID, b.build())
+    }
+
+    fun cancelUpdate(ctx: Context) = NotificationManagerCompat.from(ctx).cancel(UPDATE_ID)
 }

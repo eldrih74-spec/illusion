@@ -21,6 +21,7 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.unit.dp
 import androidx.compose.material3.Surface
@@ -29,12 +30,13 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.lifecycleScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.core.animation.doOnEnd
@@ -95,6 +97,7 @@ class Nav {
 class MainActivity : ComponentActivity() {
     private val app get() = application as IllusionApp
     private val notifPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    private var checkTick by mutableIntStateOf(0)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         val splash = installSplashScreen()          // строго ДО super.onCreate()
@@ -138,21 +141,10 @@ class MainActivity : ComponentActivity() {
             val lock = app.lock
             val calls = app.calls
             val ctx = LocalContext.current
-            val updateScope = rememberCoroutineScope()
-            // Отдельный от настроек баннер "Доступно обновление": тихая фоновая проверка не чаще раза
-            // в несколько часов, и если найдена версия новее текущей (и пользователь ещё не закрывал
-            // баннер именно для неё) — показываем красивую карточку поверх всего интерфейса.
-            var updateAvailable by remember { mutableStateOf<UpdateResult.Available?>(null) }
-            LaunchedEffect(Unit) {
-                if (UpdateChecker.shouldAutoCheck(ctx)) {
-                    updateScope.launch {
-                        val r = UpdateChecker.check()
-                        UpdateChecker.markChecked(ctx)
-                        if (r is UpdateResult.Available && r.version != UpdateChecker.dismissedVersion(ctx)) {
-                            updateAvailable = r
-                        }
-                    }
-                }
+            // Автопроверка обновлений: срабатывает при запуске, возврате в приложение (onStart) и из фоновой службы.
+            val updateAvailable = UpdateChecker.availableUpdate
+            LaunchedEffect(checkTick) {
+                UpdateChecker.checkAndNotify(ctx)
             }
 
             val barTheme = when (val tp = nav.top) {
@@ -260,11 +252,11 @@ class MainActivity : ComponentActivity() {
                             // появлением/скрытием. Независим от ручной проверки в Настройках.
                             AnimatedVisibility(
                                 visible = updateAvailable != null,
-                                modifier = Modifier.align(Alignment.TopCenter).padding(top = 8.dp),
+                                modifier = Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 8.dp),
                                 enter = fadeIn() + slideInVertically { -it },
                                 exit = fadeOut() + slideOutVertically { -it }
                             ) {
-                                updateAvailable?.let { u -> UpdateBanner(u, theme) { updateAvailable = null } }
+                                updateAvailable?.let { u -> UpdateBanner(u, theme) { UpdateChecker.hideBanner() } }
                             }
                         }
                     }
@@ -279,8 +271,13 @@ class MainActivity : ComponentActivity() {
         handleIntent(intent)
     }
 
-    /** Нажали на уведомление → открываем нужный чат. */
+    /** Нажали на уведомление → открываем нужный чат или показываем баннер обновления. */
     private fun handleIntent(i: Intent?) {
+        if (runCatching { i?.getBooleanExtra(Notifier.EXTRA_UPDATE, false) }.getOrNull() == true) {
+            i?.removeExtra(Notifier.EXTRA_UPDATE)
+            UpdateChecker.clearDismissed(this)
+            lifecycleScope.launch { UpdateChecker.checkAndNotify(this@MainActivity, force = true) }
+        }
         val pid = runCatching { i?.getStringExtra(Notifier.EXTRA_PEER) }.getOrNull() ?: return
         i?.removeExtra(Notifier.EXTRA_PEER)
         // Переходим после того, как экран готов, — не посреди запуска или возврата из фона
@@ -302,6 +299,7 @@ class MainActivity : ComponentActivity() {
         super.onStart()
         app.store.appForeground = true
         app.lock.onForeground()
+        checkTick++
     }
 
     override fun onStop() {

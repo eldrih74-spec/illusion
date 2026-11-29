@@ -119,19 +119,36 @@ fun GlassSurface(
     state: GlassState?,
     shape: Shape,
     modifier: Modifier = Modifier,
-    blur: Dp = 22.dp,
+    blur: Dp = 24.dp,
+    tintColor: Color? = null,
+    tintAlpha: Float? = null,
     content: @Composable BoxScope.() -> Unit
 ) {
     val t = LocalAppTheme.current
     var myPos by remember { mutableStateOf(Offset.Zero) }
-    val tint = Color(t.background).copy(alpha = if (glassBlurSupported && state != null) (if (t.dark) 0.55f else 0.62f) else 0.92f)
-    val edge = if (t.dark) Color.White.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.75f)
+    val alpha = tintAlpha ?: if (glassBlurSupported && state != null) (if (t.dark) 0.50f else 0.58f) else 0.90f
+    val tint = (tintColor ?: Color(t.background)).copy(alpha = alpha)
+    val edge = Brush.verticalGradient(
+        if (t.dark) listOf(
+            Color.White.copy(alpha = 0.34f),
+            Color.White.copy(alpha = 0.08f),
+            Color.White.copy(alpha = 0.18f)
+        ) else listOf(
+            Color.White.copy(alpha = 0.94f),
+            Color.White.copy(alpha = 0.36f),
+            Color.White.copy(alpha = 0.68f)
+        )
+    )
     val highlight = Brush.verticalGradient(
-        listOf(Color.White.copy(alpha = if (t.dark) 0.10f else 0.35f), Color.Transparent, Color.White.copy(alpha = if (t.dark) 0.03f else 0.08f))
+        listOf(
+            Color.White.copy(alpha = if (t.dark) 0.14f else 0.46f),
+            Color.Transparent,
+            Color(t.accent).copy(alpha = if (t.dark) 0.06f else 0.04f)
+        )
     )
     Box(
         modifier
-            .shadow(18.dp, shape, ambientColor = Color.Black.copy(alpha = 0.25f), spotColor = Color.Black.copy(alpha = 0.25f))
+            .shadow(20.dp, shape, ambientColor = Color.Black.copy(alpha = 0.26f), spotColor = Color.Black.copy(alpha = 0.26f))
             .clip(shape)
             .onGloballyPositioned { myPos = it.positionInRoot() }
     ) {
@@ -148,8 +165,13 @@ fun GlassSurface(
                     translate(state.sourcePos.x - myPos.x, state.sourcePos.y - myPos.y) { drawLayer(l) }
                 }
         )
-        // 2. Тонировка, блик сверху и светлая кромка — «стекло»
-        Box(Modifier.matchParentSize().background(tint).background(highlight).border(0.8.dp, edge, shape))
+        // 2. Тонировка, многослойный блик и стеклянная кромка с верхней подсветкой
+        Box(
+            Modifier.matchParentSize()
+                .background(tint)
+                .background(highlight)
+                .border(0.9.dp, edge, shape)
+        )
         content()
     }
 }
@@ -168,7 +190,7 @@ enum class Tab(val screen: Screen, val icon: String, val key: String) {
     }
 }
 
-const val BOTTOM_BAR_HEIGHT = 58
+const val BOTTOM_BAR_HEIGHT = 60
 
 /** Компактная плавающая «пилюля» по центру, ширина — по содержимому, а не на весь экран. */
 @Composable
@@ -177,8 +199,8 @@ fun GlassBottomBar(state: GlassState, current: Tab, unread: Int, modifier: Modif
     val s = LocalStrings.current
     val accent = Color(t.accent)
     val pill = RoundedCornerShape(50)
-    GlassSurface(state, pill, modifier.navigationBarsPadding().padding(bottom = 12.dp).height(BOTTOM_BAR_HEIGHT.dp)) {
-        Row(Modifier.fillMaxHeight().padding(5.dp), horizontalArrangement = Arrangement.spacedBy(2.dp),
+    GlassSurface(state, pill, modifier.navigationBarsPadding().padding(bottom = 12.dp).height(BOTTOM_BAR_HEIGHT.dp), blur = 26.dp) {
+        Row(Modifier.fillMaxHeight().padding(4.dp), horizontalArrangement = Arrangement.spacedBy(2.dp),
             verticalAlignment = Alignment.CenterVertically) {
             Tab.entries.forEach { tab ->
                 val sel = tab == current
@@ -187,10 +209,26 @@ fun GlassBottomBar(state: GlassState, current: Tab, unread: Int, modifier: Modif
                 val p = prog.value
                 val haze = sin(p * PI.toFloat()).coerceIn(0f, 1f)
                 val fg = lerp(Color(t.secondary), accent, p)
-                val bg = accent.copy(alpha = p * if (t.dark) 0.26f else 0.14f)
-                val scale by animateFloatAsState(if (sel) 1.06f else 1f, spring(dampingRatio = Spring.DampingRatioMediumBouncy), label = "tabsc")
+                val capsuleBrush = Brush.verticalGradient(
+                    listOf(
+                        accent.copy(alpha = p * if (t.dark) 0.30f else 0.20f),
+                        accent.copy(alpha = p * if (t.dark) 0.14f else 0.08f)
+                    )
+                )
+                val capsuleEdge = Brush.verticalGradient(
+                    listOf(
+                        Color.White.copy(alpha = p * if (t.dark) 0.28f else 0.72f),
+                        accent.copy(alpha = p * 0.22f)
+                    )
+                )
+                val scale by animateFloatAsState(if (sel) 1.05f else 1f, spring(dampingRatio = Spring.DampingRatioMediumBouncy), label = "tabsc")
                 Box(
-                    Modifier.width(64.dp).fillMaxHeight().clip(pill).background(bg)
+                    Modifier
+                        .width(68.dp)
+                        .fillMaxHeight()
+                        .clip(pill)
+                        .background(capsuleBrush)
+                        .then(if (p > 0.02f) Modifier.border(0.75.dp, capsuleEdge, pill) else Modifier)
                         .clickable(remember { MutableInteractionSource() }, indication = null) { onSelect(tab) },
                     contentAlignment = Alignment.Center
                 ) {
@@ -212,7 +250,9 @@ fun GlassBottomBar(state: GlassState, current: Tab, unread: Int, modifier: Modif
                                 })
                             if (tab == Tab.CHATS && unread > 0) Box(
                                 Modifier.align(Alignment.TopEnd).offset(x = 9.dp, y = (-4).dp).clip(CircleShape)
-                                    .background(Color(0xFFE53935)).padding(horizontal = 4.dp)
+                                    .background(Color(0xFFE53935))
+                                    .border(1.dp, Color(t.background).copy(alpha = 0.85f), CircleShape)
+                                    .padding(horizontal = 4.dp)
                             ) { Text(if (unread > 99) "99+" else "$unread", color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold) }
                         }
                         Text(s[tab.key], color = fg, fontSize = 10.sp, fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Medium, maxLines = 1)
