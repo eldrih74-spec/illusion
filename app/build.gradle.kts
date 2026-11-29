@@ -22,8 +22,8 @@ android {
         minSdk = 26
         targetSdk = 34
         // При КАЖДОМ обновлении увеличивайте versionCode на 1 и меняйте versionName
-        versionCode = 45
-        versionName = "2.5.22"
+        versionCode = 46
+        versionName = "2.5.23"
         // Куда приложение смотрит за обновлениями.
         // В GitHub Actions подставляется автоматически (переменная GITHUB_REPOSITORY = «логин/репозиторий»).
         // Отдельный публичный репозиторий для релизов — переменная ILLUSION_RELEASES_REPO.
@@ -71,6 +71,12 @@ android {
         compose = true
         buildConfig = true
     }
+    // Vosk (распознавание речи) тянет нативные .so через JNA — без этого иногда конфликт при упаковке APK.
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
+        }
+    }
 }
 
 dependencies {
@@ -89,5 +95,9 @@ dependencies {
     implementation("io.getstream:stream-webrtc-android:1.3.10")
     // WebSocket-клиент для связи через сервер-посредник
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    // Vosk — офлайн-распознавание речи (расшифровка голосовых сообщений в текст прямо на устройстве,
+    // без интернета и без отправки аудио на сторонние серверы). JNA нужна Vosk для вызова нативной библиотеки.
+    implementation("com.alphacephei:vosk-android:0.3.47")
+    implementation("net.java.dev.jna:jna:5.13.0@aar")
     debugImplementation("androidx.compose.ui:ui-tooling")
 }

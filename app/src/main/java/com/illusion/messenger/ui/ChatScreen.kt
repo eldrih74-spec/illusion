@@ -135,6 +135,7 @@ import com.illusion.messenger.data.MsgKind
 import com.illusion.messenger.data.MsgStatus
 import com.illusion.messenger.data.TRASH_ID
 import com.illusion.messenger.i18n.LocalStrings
+import com.illusion.messenger.i18n.Strings
 import com.illusion.messenger.media.AudioPlayer
 import com.illusion.messenger.media.PlaybackSpeed
 import com.illusion.messenger.media.Images
@@ -144,6 +145,8 @@ import com.illusion.messenger.p2p.P2PNode
 import com.illusion.messenger.security.Identity
 import com.illusion.messenger.theme.IllusionMaterialTheme
 import com.illusion.messenger.theme.LocalAppTheme
+import com.illusion.messenger.theme.IllusionTheme
+import com.illusion.messenger.voice.VoiceTranscriber
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -1196,6 +1199,7 @@ fun BigEmojiRow(tokens: List<String>) {
 @Composable
 fun VoiceBubble(file: File) {
     val t = LocalAppTheme.current
+    val s = LocalStrings.current
     val playing = AudioPlayer.current == file.absolutePath
     var progress by remember { mutableFloatStateOf(0f) }
     val duration = remember(file) { Images.durationMs(file) }
@@ -1203,30 +1207,108 @@ fun VoiceBubble(file: File) {
     LaunchedEffect(playing) {
         if (playing) while (true) { progress = AudioPlayer.position(); delay(100) } else progress = 0f
     }
-    Row(Modifier.width(250.dp), verticalAlignment = Alignment.CenterVertically) {
-        Box(
-            Modifier.size(42.dp).clip(CircleShape).background(Color(t.accent)).clickable { AudioPlayer.toggle(file) },
-            contentAlignment = Alignment.Center
-        ) { Icon(if (playing) Ic.Pause else Ic.PlayArrow, null, tint = Color.White) }
-        Spacer(Modifier.width(8.dp))
-        Column(Modifier.weight(1f)) {
-            val active = Color(t.accent)
-            val idle = Color(t.secondary).copy(alpha = 0.5f)
-            Canvas(Modifier.fillMaxWidth().height(26.dp)) {
-                val bw = size.width / (bars.size * 1.6f)
-                bars.forEachIndexed { i, h ->
-                    val x = i * bw * 1.6f
-                    val bh = size.height * h
-                    drawRoundRect(
-                        color = if (i.toFloat() / bars.size <= progress && playing) active else idle,
-                        topLeft = Offset(x, (size.height - bh) / 2), size = Size(bw, bh), cornerRadius = CornerRadius(bw / 2)
-                    )
+    Column(Modifier.width(250.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                Modifier.size(42.dp).clip(CircleShape).background(Color(t.accent)).clickable { AudioPlayer.toggle(file) },
+                contentAlignment = Alignment.Center
+            ) { Icon(if (playing) Ic.Pause else Ic.PlayArrow, null, tint = Color.White) }
+            Spacer(Modifier.width(8.dp))
+            Column(Modifier.weight(1f)) {
+                val active = Color(t.accent)
+                val idle = Color(t.secondary).copy(alpha = 0.5f)
+                Canvas(Modifier.fillMaxWidth().height(26.dp)) {
+                    val bw = size.width / (bars.size * 1.6f)
+                    bars.forEachIndexed { i, h ->
+                        val x = i * bw * 1.6f
+                        val bh = size.height * h
+                        drawRoundRect(
+                            color = if (i.toFloat() / bars.size <= progress && playing) active else idle,
+                            topLeft = Offset(x, (size.height - bh) / 2), size = Size(bw, bh), cornerRadius = CornerRadius(bw / 2)
+                        )
+                    }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(formatDuration(if (playing) (duration * progress).toLong() else duration), fontSize = 12.sp, color = Color(t.secondary), modifier = Modifier.weight(1f))
+                    SpeedBadge(AudioPlayer.speed) { AudioPlayer.cycleSpeed() }
                 }
             }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(formatDuration(if (playing) (duration * progress).toLong() else duration), fontSize = 12.sp, color = Color(t.secondary), modifier = Modifier.weight(1f))
-                SpeedBadge(AudioPlayer.speed) { AudioPlayer.cycleSpeed() }
+        }
+        VoiceTranscribeRow(file, t, s)
+    }
+}
+
+/**
+ * Кнопка «Расшифровать» под голосовым сообщением + сам результат распознавания.
+ * Если языковая модель Vosk ещё не скачана — сначала предлагает скачать её (один раз на язык).
+ */
+@Composable
+private fun VoiceTranscribeRow(file: File, t: IllusionTheme, s: Strings) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val lang = remember { IllusionApp.instance.langs.currentCode }
+    var text by remember(file) { mutableStateOf(com.illusion.messenger.voice.VoiceTranscriber.cachedText(file)) }
+    var busy by remember(file) { mutableStateOf(false) }
+    var downloadProgress by remember(file) { mutableStateOf<Float?>(null) }
+    var askDownload by remember(file) { mutableStateOf(false) }
+    var failed by remember(file) { mutableStateOf(false) }
+
+    fun runTranscribe() {
+        busy = true; failed = false
+        scope.launch {
+            val result = withContext(Dispatchers.Default) {
+                com.illusion.messenger.voice.VoiceTranscriber.transcribe(ctx, file, lang)
             }
+            busy = false
+            if (result != null) text = result else failed = true
+        }
+    }
+
+    if (askDownload) {
+        val info = com.illusion.messenger.voice.VoiceTranscriber.MODELS[lang]
+        AlertDialog(
+            onDismissRequest = { if (downloadProgress == null) askDownload = false },
+            title = { Text(s["transcribe_model_missing"]) },
+            text = {
+                Column {
+                    Text("${s["transcribe_download"]} (${info?.sizeHint ?: ""})")
+                    Spacer(Modifier.height(6.dp))
+                    Text(s["transcribe_offline_note"], fontSize = 12.sp, color = Color(t.secondary))
+                    downloadProgress?.let { p ->
+                        Spacer(Modifier.height(10.dp))
+                        Text(s["transcribe_downloading"], fontSize = 12.sp, color = Color(t.secondary))
+                    }
+                }
+            },
+            confirmButton = {
+                if (downloadProgress == null) TextButton(onClick = {
+                    downloadProgress = 0f
+                    scope.launch {
+                        val ok = runCatching {
+                            com.illusion.messenger.voice.VoiceTranscriber.downloadModel(ctx, lang) { p -> downloadProgress = p }
+                        }.isSuccess
+                        downloadProgress = null; askDownload = false
+                        if (ok) runTranscribe() else failed = true
+                    }
+                }) { Text(s["transcribe_download"]) }
+            },
+            dismissButton = {
+                if (downloadProgress == null) TextButton(onClick = { askDownload = false }) { Text(s["cancel"]) }
+            }
+        )
+    }
+
+    when {
+        text != null -> Text(text!!, fontSize = 13.sp, color = Color(t.text), modifier = Modifier.padding(top = 4.dp))
+        else -> Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 2.dp).clickable(enabled = !busy) {
+            if (com.illusion.messenger.voice.VoiceTranscriber.isModelReady(ctx, lang)) runTranscribe() else askDownload = true
+        }) {
+            Icon(Ic.Subtitles, null, tint = Color(t.secondary), modifier = Modifier.size(15.dp))
+            Spacer(Modifier.width(4.dp))
+            Text(
+                when { busy -> s["transcribing"]; failed -> s["transcribe_failed"]; else -> s["transcribe"] },
+                fontSize = 12.sp, color = Color(t.secondary)
+            )
         }
     }
 }
