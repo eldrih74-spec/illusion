@@ -247,6 +247,9 @@ class MainActivity : ComponentActivity() {
                         // раньше это было вне Box, из-за чего "align" не распознавался при компиляции.
                         Box(Modifier.fillMaxSize()) {
                             val seasonalGlobal = app.themes.activeSeasonalConfig()
+                            // Тёмный праздничный градиент-оверлей под частицами — даёт ощущение
+                            // "праздничной ночи" и делает сами частицы (снег/звёзды и т.п.) контрастнее.
+                            if (seasonalGlobal != null) SeasonalDim(seasonalGlobal, modifier = Modifier.fillMaxSize())
                             if (seasonalGlobal != null) SeasonalParticles(
                                 seasonalGlobal, modifier = Modifier.fillMaxSize(), count = 16, alpha = 0.45f
                             )
