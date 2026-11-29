@@ -135,7 +135,9 @@ fun TrashScreen(nav: Nav) {
                         .combinedClickable(
                             onClick = {
                                 when (ti.kind) {
-                                    MsgKind.PHOTO, MsgKind.FILE, MsgKind.VIDEO -> if (file != null) viewer = file
+                                    // Любой визуальный файл в "Хламе" открывается в полноэкранном просмотрщике по нажатию,
+                                    // включая стикеры — раньше они просто игнорировали нажатие.
+                                    MsgKind.PHOTO, MsgKind.FILE, MsgKind.VIDEO, MsgKind.STICKER -> if (file != null) viewer = file
                                     MsgKind.VOICE -> file?.let { AudioPlayer.toggle(it) }
                                     else -> {}
                                 }

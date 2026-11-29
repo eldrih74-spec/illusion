@@ -113,6 +113,7 @@ object Ic {
     val Delete: ImageVector get() = get("Delete")
     val Edit: ImageVector get() = get("Edit")
     val Folder: ImageVector get() = get("Folder")
+    val Menu: ImageVector get() = get("Menu")
     val EmojiEmotions: ImageVector get() = get("EmojiEmotions")
     val ExitToApp: ImageVector get() = get("ExitToApp")
     val Gif: ImageVector get() = get("Gif")
@@ -226,6 +227,8 @@ object Ic {
         "SystemUpdate" to listOf(P("M7.5 2.5h9a2 2 0 0 1 2 2v15a2 2 0 0 1-2 2h-9a2 2 0 0 1-2-2v-15a2 2 0 0 1 2-2z", 'S'), P("M12 7.5v7M9 11.8l3 3 3-3", 'L')),
         "Timer" to listOf(P("M12 5.5a7.75 7.75 0 1 1 0 15.5a7.75 7.75 0 1 1 0 -15.5z", 'S'), P("M12 13.25V9.5M10 2.5h4M18.5 6.5l1.2-1.2", 'L')),
         // "Папка" — классический силуэт папки для раздела папок чатов в настройках.
+        // "Гамбургер"-меню — три горизонтальные линии, используется для кнопки меню в углу экрана профиля.
+        "Menu" to listOf(P("M4 6.5h16M4 12h16M4 17.5h16", 'L')),
         "Folder" to listOf(P("M3.5 7a1.5 1.5 0 0 1 1.5 -1.5h4l2 2h8a1.5 1.5 0 0 1 1.5 1.5v8a1.5 1.5 0 0 1 -1.5 1.5h-14a1.5 1.5 0 0 1 -1.5 -1.5z", 'S')),
         // "Субтитры" — значок расшифровки голосового сообщения в текст: рамка кадра + две короткие строки текста внутри.
         "Subtitles" to listOf(P("M4 6.5a1.5 1.5 0 0 1 1.5 -1.5h13a1.5 1.5 0 0 1 1.5 1.5v11a1.5 1.5 0 0 1 -1.5 1.5h-13a1.5 1.5 0 0 1 -1.5 -1.5z", 'S'), P("M7 10.5h5M7 14h10M14.5 10.5h2.5", 'L')),

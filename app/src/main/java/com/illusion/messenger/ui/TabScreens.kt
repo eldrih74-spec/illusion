@@ -172,6 +172,21 @@ fun ProfileScreen(nav: Nav) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         // Шапка профиля: большой аватар на фоне основного цвета
         ProfileBackdrop(store.myId, Modifier.fillMaxWidth()) {
+            // Значок-гамбургер (три горизонтальные линии) в правом верхнем углу шапки профиля —
+            // заменяет отдельную круглую кнопку-карандаш: редактирование имени теперь открывается отсюда.
+            var profileMenu by remember { mutableStateOf(false) }
+            Box(
+                Modifier.align(Alignment.TopEnd).padding(top = 10.dp, end = 10.dp).size(40.dp).clip(CircleShape)
+                    .background(Color.White.copy(alpha = 0.18f))
+                    .clickable { profileMenu = true },
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(Ic.Menu, null, tint = Color.White, modifier = Modifier.size(20.dp))
+                DropdownMenu(expanded = profileMenu, onDismissRequest = { profileMenu = false }) {
+                    DropdownMenuItem(text = { Text(s["my_name"]) }, leadingIcon = { Icon(Ic.Edit, null) },
+                        onClick = { profileMenu = false; name = store.myName; showNameEdit = true })
+                }
+            }
             Box(Modifier.fillMaxWidth().padding(top = 28.dp, bottom = 22.dp),
                 contentAlignment = Alignment.Center) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -228,15 +243,9 @@ fun ProfileScreen(nav: Nav) {
                     if (node.relay.status == "online") s["relay_online"] else s["tab_profile_local"],
                     color = Color.White.copy(alpha = 0.75f), fontSize = 13.sp
                 )
-                Spacer(Modifier.height(10.dp))
-                Box(
-                    Modifier.size(44.dp).clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.22f))
-                        .clickable { name = store.myName; showNameEdit = true },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(Ic.Edit, null, tint = Color.White, modifier = Modifier.size(22.dp))
-                }
+        // Отступ, чтобы "Мой ID для связи через интернет" не прилегал к фону профиля
+        // (цвету/обоям, которые задаёт сам пользователь), а был явно отделён от шапки.
+        Spacer(Modifier.height(18.dp))
             }
             }
         }
