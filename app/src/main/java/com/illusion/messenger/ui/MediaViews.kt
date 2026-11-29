@@ -62,9 +62,17 @@ fun StickerImage(file: File, modifier: Modifier, maxPx: Int = 512) {
     }
 }
 
-/** Полноэкранный просмотр фото. */
+/** Полноэкранный просмотр фото. Если secure = true (например, исчезающее фото),
+ *  на время показа включается FLAG_SECURE — запрет скриншотов и записи экрана. */
 @Composable
-fun PhotoViewer(file: File, onDismiss: () -> Unit) {
+fun PhotoViewer(file: File, secure: Boolean = false, onDismiss: () -> Unit) {
+    if (secure) {
+        val lock = com.illusion.messenger.IllusionApp.instance.lock
+        DisposableEffect(Unit) {
+            lock.pushSecureView()
+            onDispose { lock.popSecureView() }
+        }
+    }
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Box(Modifier.fillMaxSize().background(Color.Black).clickable(onClick = onDismiss), contentAlignment = Alignment.Center) {
             val img = remember(file.absolutePath) { Images.load(file, 2560) }

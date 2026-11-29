@@ -3,6 +3,7 @@ package com.illusion.messenger.security
 import android.content.Context
 import android.util.Base64
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -21,6 +22,13 @@ class AppLock(context: Context) {
         private set
     var secure by mutableStateOf(prefs.getBoolean("secure", false))
         private set
+    // Счётчик "принудительных" экранов, которые обязаны быть защищены от скриншота/записи экрана,
+    // независимо от общей настройки "secure" — например, просмотр исчезающего фото/файла.
+    // Счётчик, а не Boolean, т.к. такие просмотрщики теоретически могут открываться один из другого.
+    var secureViews by mutableIntStateOf(0)
+        private set
+    fun pushSecureView() { secureViews++ }
+    fun popSecureView() { if (secureViews > 0) secureViews-- }
     var blockedUntil by mutableLongStateOf(0L)
         private set
     val pinLength: Int get() = prefs.getInt("len", 4)

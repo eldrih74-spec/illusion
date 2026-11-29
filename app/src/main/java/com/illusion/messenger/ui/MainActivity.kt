@@ -140,7 +140,10 @@ class MainActivity : ComponentActivity() {
                     isAppearanceLightStatusBars = false
                     isAppearanceLightNavigationBars = !theme.dark
                 }
-                if (lock.secure) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                // Экран защищён, если включена общая настройка "Скрывать содержимое" ИЛИ сейчас
+                // открыт просмотр исчезающего фото/файла (secureViews > 0) — их нельзя заскриншотить
+                // независимо от общей настройки.
+                if (lock.secure || lock.secureViews > 0) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
                 else window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
                 // Входящий звонок показываем поверх экрана блокировки
                 val ringing = calls.state != CallState.IDLE

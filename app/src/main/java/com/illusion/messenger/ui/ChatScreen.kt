@@ -157,7 +157,12 @@ import kotlin.random.Random
 val STANDARD_EMOJI: List<String> = "😀 😃 😄 😁 😆 😅 😂 🤣 😊 😇 🙂 🙃 😉 😌 😍 🥰 😘 😗 😙 😚 😋 😛 😝 😜 🤪 🤨 🧐 🤓 😎 🥳 😏 😒 😞 😔 😟 😕 🙁 😣 😖 😫 😩 🥺 😢 😭 😤 😠 😡 🤬 🤯 😳 🥵 🥶 😱 😨 😰 😥 😓 🤗 🤔 🤭 🤫 🤥 😶 😐 😑 😬 🙄 😯 😦 😧 😮 😲 🥱 😴 🤤 😪 😵 🤐 🥴 🤢 🤮 🤧 😷 🤒 🤕 🤑 🤠 😈 👿 👻 💀 👽 🤖 🎃 😺 😸 😹 😻 😼 😽 🙀 😿 😾 👋 🤚 ✋ 👌 🤌 ✌️ 🤞 🤟 🤘 🤙 👈 👉 👆 👇 👍 👎 ✊ 👊 👏 🙌 🙏 💪 ❤️ 🧡 💛 💚 💙 💜 🖤 🤍 💔 💕 💯 🔥 ✨ ⭐ 🌈 ☀️ 🌙 ⚡ 🎉 🎁 🎈 🍕 🍔 🍟 ☕ 🍺 🍷 🐶 🐱 🦊 🐻 🐼 🐸 🦄 🌹 🌸 🍀 🚀 💎 🎵 📷 💡 ✅ ❌ ❓".split(" ").filter { it.isNotBlank() }
 
 val QUICK_REACTIONS = listOf("👍", "❤️", "😂", "😮", "😢", "🔥")
-val TIMER_OPTIONS = listOf(0 to "timer_off", 30 to "t_30s", 300 to "t_5m", 3600 to "t_1h", 86400 to "t_1d", 604800 to "t_1w")
+
+val TIMER_OPTIONS = listOf(0 to "timer_off", 10 to "t_10s", 30 to "t_30s", 300 to "t_5m", 3600 to "t_1h", 86400 to "t_1d", 604800 to "t_1w")
+// Таймеры, доступные для исчезающих файлов (отдельно от общих таймеров сообщений выше) —
+// по просьбе пользователя оставлены только три коротких варианта, без варианта "выключено":
+// любой отправляемый так файл обязательно исчезает через 3, 5 или 10 секунд.
+val FILE_TIMER_OPTIONS = listOf(3 to "t_3s", 5 to "t_5s", 10 to "t_10s")
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -234,6 +239,8 @@ private fun ChatScreenBody(nav: Nav, peerId: String) {
     var searchMode by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
     var viewer by remember { mutableStateOf<File?>(null) }
+    // Признак, что открытое сейчас в viewer фото — исчезающее: тогда просмотр открывается с запретом скриншота.
+    var viewerSecure by remember { mutableStateOf(false) }
     val recorder = remember { VoiceRecorder(ctx) }
     var recording by remember { mutableStateOf(false) }
     var recStart by remember { mutableLongStateOf(0L) }
@@ -459,8 +466,8 @@ private fun ChatScreenBody(nav: Nav, peerId: String) {
         }
     }
     pendingFile?.let { (f, display) ->
-        SendFileDialog(f, display,
-            onSend = {
+        SendFileDialog(f, display, initialTtlSec = group?.disappearSec ?: peer?.disappearSec ?: 0,
+            onSend = { ttlSec ->
                 pendingFile = null
                 val reply = takeReply()
                 scope.launch {
@@ -468,7 +475,7 @@ private fun ChatScreenBody(nav: Nav, peerId: String) {
                         runCatching { store.saveMedia(f.readBytes(), display.substringAfterLast('.', "bin")) }.getOrNull().also { f.delete() }
                     }
                     if (name == null) toast(ctx, s["file_too_large"])
-                    else node.send(peerId, MsgKind.FILE, "", name, fileName = display, replyTo = reply)
+                    else node.send(peerId, MsgKind.FILE, "", name, fileName = display, replyTo = reply, ttlOverride = ttlSec)
                 }
             },
             onCancel = { f.delete(); pendingFile = null })
@@ -885,7 +892,7 @@ private fun ChatScreenBody(nav: Nav, peerId: String) {
         }
     }
 
-    viewer?.let { f -> PhotoViewer(f) { viewer = null } }
+    viewer?.let { f -> PhotoViewer(f, secure = viewerSecure) { viewer = null; viewerSecure = false } }
 
     if (showInfo) {
         AlertDialog(

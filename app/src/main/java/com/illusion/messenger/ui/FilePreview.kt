@@ -34,6 +34,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Slider
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
@@ -188,7 +189,16 @@ fun FileBubbleContent(file: File?, name: String?) {
 
 /** Просмотр файла на весь экран: фото (масштаб пальцами), видео, PDF по страницам, текст, аудио. */
 @Composable
-fun FileViewer(file: File, name: String?, onDismiss: () -> Unit) {
+/** Полноэкранный просмотр файла. Если secure = true (например, исчезающий файл),
+ *  на время показа включается FLAG_SECURE — запрет скриншотов и записи экрана. */
+fun FileViewer(file: File, name: String?, secure: Boolean = false, onDismiss: () -> Unit) {
+    if (secure) {
+        val lock = com.illusion.messenger.IllusionApp.instance.lock
+        DisposableEffect(Unit) {
+            lock.pushSecureView()
+            onDispose { lock.popSecureView() }
+        }
+    }
     val ctx = LocalContext.current
     val s = LocalStrings.current
     val scope = rememberCoroutineScope()
@@ -364,18 +374,38 @@ private fun PdfPages(file: File) {
     }
 }
 
-/** Предпросмотр перед отправкой: что за файл, как он будет выглядеть в чате, «Отправить» / «Отмена». */
+
 @Composable
-fun SendFileDialog(file: File, name: String, onSend: () -> Unit, onCancel: () -> Unit) {
+fun SendFileDialog(file: File, name: String, initialTtlSec: Int = 0, onSend: (ttlSec: Int) -> Unit, onCancel: () -> Unit) {
     val s = LocalStrings.current
     val t = LocalAppTheme.current
+    // Таймер «исчезающего файла» для этой конкретной отправки — независимо от общего таймера чата.
+    // По умолчанию берём текущий таймер чата (чтобы поведение не менялось, если его не трогать),
+    // но здесь его можно переопределить именно для этого файла. Доступны только три коротких
+    // варианта (3/5/10 сек) — если текущий таймер чата в их число не входит (например, выключен
+    // или длиннее), по умолчанию берём самый короткий — 3 секунды.
+    var ttl by remember { mutableStateOf(if (initialTtlSec in FILE_TIMER_OPTIONS.map { it.first }) initialTtlSec else 3) }
     AlertDialog(
         onDismissRequest = onCancel,
         title = { Text(s["file_send_title"]) },
         text = {
-            Box(Modifier.clip(RoundedCornerShape(16.dp)).background(Color(t.bubbleOut)).padding(10.dp)) { FileBubbleContent(file, name) }
+            Column {
+                Box(Modifier.clip(RoundedCornerShape(16.dp)).background(Color(t.bubbleOut)).padding(10.dp)) { FileBubbleContent(file, name) }
+                Spacer(Modifier.height(10.dp))
+                Text(s["disappearing_file"], color = Color(t.secondary), fontSize = 13.sp)
+                Column {
+                    // Для исчезающих файлов доступны только три коротких таймера (3/5/10 сек),
+                    // без варианта "выключено" — любой файл, отправленный так, обязательно исчезнет.
+                    FILE_TIMER_OPTIONS.forEach { (sec, label) ->
+                        Row(Modifier.fillMaxWidth().clickable { ttl = sec }, verticalAlignment = Alignment.CenterVertically) {
+                            RadioButton(selected = ttl == sec, onClick = { ttl = sec })
+                            Text(s[label], fontSize = 13.sp)
+                        }
+                    }
+                }
+            }
         },
-        confirmButton = { TextButton(onClick = onSend) { Text(s["send"]) } },
+        confirmButton = { TextButton(onClick = { onSend(ttl) }) { Text(s["send"]) } },
         dismissButton = { TextButton(onClick = onCancel) { Text(s["cancel"]) } }
     )
 }

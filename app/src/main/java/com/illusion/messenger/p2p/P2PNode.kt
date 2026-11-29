@@ -412,12 +412,15 @@ class P2PNode(private val context: Context, private val store: Store, private va
         }
     }
 
-    // ------------------------- Сообщения -------------------------
+
     fun send(chatId: String, kind: MsgKind, text: String = "", file: String? = null,
-             fileName: String? = null, replyTo: String? = null, fwdFrom: String? = null) {
+             fileName: String? = null, replyTo: String? = null, fwdFrom: String? = null,
+             // Таймер исчезновения для этого конкретного сообщения (напр. «исчезающий файл»),
+             // независимо от общего таймера чата. null = взять таймер чата как обычно.
+             ttlOverride: Int? = null) {
         val g = store.group(chatId)
         if (g != null && g.left) return
-        val ttl = g?.disappearSec ?: store.peer(chatId)?.disappearSec ?: 0
+        val ttl = ttlOverride ?: (g?.disappearSec ?: store.peer(chatId)?.disappearSec ?: 0)
         val now = System.currentTimeMillis()
         val targets = g?.members?.filter { it != store.myId } ?: emptyList()
         val m = ChatMessage(UUID.randomUUID().toString(), chatId, true, kind, text, file, now, MsgStatus.PENDING,
