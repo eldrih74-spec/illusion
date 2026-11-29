@@ -384,6 +384,8 @@ class P2PNode(private val context: Context, private val store: Store, private va
         io.execute {
             val s = sessions[pid] ?: return@execute
             runCatching { s.send(avatarHashMsg()) }   // старые версии просто проигнорируют
+            runCatching { s.send(badgeHashMsg()) }
+            runCatching { s.send(pbgHashMsg()) }
             outbox[pid]?.let { q ->
                 while (true) {
                     val o = q.peek() ?: break
@@ -452,6 +454,39 @@ class P2PNode(private val context: Context, private val store: Store, private va
     /** Своя аватарка изменилась — сообщаем всем, кто сейчас на связи. */
     fun broadcastAvatar() {
         io.execute { val m = avatarHashMsg(); sessions.values.forEach { s -> runCatching { s.send(m) } } }
+    }
+
+    // ---------- Значок рядом с именем: своя версия транслируется собеседникам ----------
+    private fun badgeHashMsg() = JSONObject().put("t", "badge_h").put("h", IllusionApp.instance.themes.badgeHash(store.myId))
+    private fun badgeMsg(): JSONObject {
+        val themes = IllusionApp.instance.themes
+        val b = themes.badges[store.myId]
+        val img = themes.badgeImageBytes(store.myId)
+        return JSONObject().put("t", "badge")
+            .put("emoji", b?.emoji ?: "")
+            .put("image", if (img == null) "" else b64(img))
+    }
+    /** Свой значок изменился — сообщаем всем, кто сейчас на связи. */
+    fun broadcastBadge() {
+        io.execute { val m = badgeHashMsg(); sessions.values.forEach { s -> runCatching { s.send(m) } } }
+    }
+
+    // ---------- Фон профиля: своя версия транслируется собеседникам ----------
+    private fun pbgHashMsg() = JSONObject().put("t", "pbg_h").put("h", IllusionApp.instance.themes.profileBgHash(store.myId))
+    private fun pbgMsg(): JSONObject {
+        val themes = IllusionApp.instance.themes
+        val b = themes.profileBgs[store.myId]
+        val img = themes.profileBgImageBytes(store.myId)
+        val vid = themes.profileBgVideoBytes(store.myId)
+        return JSONObject().put("t", "pbg")
+            .put("mode", b?.mode ?: "default")
+            .put("icon", b?.icon ?: "")
+            .put("image", if (img == null) "" else b64(img))
+            .put("video", if (vid == null) "" else b64(vid))
+    }
+    /** Свой фон профиля изменился — сообщаем всем, кто сейчас на связи. */
+    fun broadcastProfileBg() {
+        io.execute { val m = pbgHashMsg(); sessions.values.forEach { s -> runCatching { s.send(m) } } }
     }
 
     private fun deliver(m: ChatMessage) {
@@ -990,6 +1025,39 @@ class P2PNode(private val context: Context, private val store: Store, private va
                         a.isNotEmpty() && a.length <= Avatars.MAX_ANIM_BYTES * 4 / 3 + 16 -> runCatching { Avatars.saveAnim(pid, unb64(a)) }
                         d.isNotEmpty() && d.length <= Avatars.MAX_BYTES * 4 / 3 + 16 -> runCatching { Avatars.save(pid, unb64(d)) }
                     }
+                }
+                "badge_h" -> {
+                    val h = m.optString("h")
+                    val themes = IllusionApp.instance.themes
+                    if (themes.peerBadgeNeedsUpdate(pid, h)) {
+                        if (h.isEmpty()) themes.receivePeerBadge(pid, null, null) else send(JSONObject().put("t", "badge_req"))
+                    }
+                }
+                "badge_req" -> send(badgeMsg())
+                "badge" -> {
+                    val themes = IllusionApp.instance.themes
+                    val emoji = m.optString("emoji").ifEmpty { null }
+                    val imgB64 = m.optString("image")
+                    val img = if (imgB64.isNotEmpty() && imgB64.length <= 400 * 1024 * 4 / 3 + 16) runCatching { unb64(imgB64) }.getOrNull() else null
+                    themes.receivePeerBadge(pid, if (img == null) emoji else null, img)
+                }
+                "pbg_h" -> {
+                    val h = m.optString("h")
+                    val themes = IllusionApp.instance.themes
+                    if (themes.peerProfileBgNeedsUpdate(pid, h)) {
+                        if (h.isEmpty()) themes.receivePeerProfileBg(pid, "default", null, null, null) else send(JSONObject().put("t", "pbg_req"))
+                    }
+                }
+                "pbg_req" -> send(pbgMsg())
+                "pbg" -> {
+                    val themes = IllusionApp.instance.themes
+                    val mode = m.optString("mode", "default")
+                    val icon = m.optString("icon").ifEmpty { null }
+                    val imgB64 = m.optString("image")
+                    val vidB64 = m.optString("video")
+                    val img = if (imgB64.isNotEmpty() && imgB64.length <= 3 * 1024 * 1024 * 4 / 3 + 16) runCatching { unb64(imgB64) }.getOrNull() else null
+                    val vid = if (vidB64.isNotEmpty() && vidB64.length <= 8 * 1024 * 1024 * 4 / 3 + 16) runCatching { unb64(vidB64) }.getOrNull() else null
+                    themes.receivePeerProfileBg(pid, mode, icon, img, vid)
                 }
                 else -> if (t.startsWith("call")) callHandler?.invoke(pid, m)
             }

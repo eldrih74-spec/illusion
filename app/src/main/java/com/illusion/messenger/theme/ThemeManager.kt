@@ -206,14 +206,16 @@ class ThemeManager(context: Context) {
     private fun safeId(id: String) = id.replace(Regex("[^A-Za-z0-9_-]"), "_").take(60)
     private fun bumpBadge(id: String) { badgeVersion[id] = (badgeVersion[id] ?: 0) + 1 }
 
-    fun badgeFor(id: String): NameBadge = badges[id] ?: NameBadge()
+    fun badgeFor(id: String): NameBadge = badges[id]?.takeIf { !it.isEmpty } ?: peerBadges[id] ?: NameBadge()
 
     /** Картинка значка. Вызывать внутри композиции: чтение badgeVersion[id] подписывает экран на изменения — так же, как Avatars.image(). */
     fun badgeImage(id: String): ImageBitmap? {
+        val local = badges[id]?.takeIf { !it.isEmpty }
+        if (local == null) return peerBadgeImage(id)
         val v = badgeVersion[id] ?: 0
         val key = "$id:$v"
         badgeImageCache[key]?.let { return it }
-        val name = badges[id]?.image ?: return null
+        val name = local.image ?: return null
         val f = File(badgeDir, name)
         if (!f.exists()) return null
         val bmp = BitmapFactory.decodeFile(f.absolutePath) ?: return null
@@ -264,6 +266,84 @@ class ThemeManager(context: Context) {
         }
     }
 
+    // ---------- Значок собеседника: тот, что он сам транслирует со своего устройства ----------
+    /** Получено по сети от собеседника. Если вы сами назначили значок этому id через
+     *  редактор (badges[id]), он показывается вместо этого — личный выбор важнее. */
+    private val peerBadgeDir = File(dir, "peer_badges").apply { mkdirs() }
+    val peerBadges = mutableStateMapOf<String, NameBadge>()
+    val peerBadgeVersion = mutableStateMapOf<String, Int>()
+    private val peerBadgeImageCache = java.util.concurrent.ConcurrentHashMap<String, ImageBitmap>()
+    private fun bumpPeerBadge(id: String) { peerBadgeVersion[id] = (peerBadgeVersion[id] ?: 0) + 1 }
+
+    private fun sha256Of(text: String?, bytes: ByteArray?): String {
+        if (text == null && bytes == null) return ""
+        val md = MessageDigest.getInstance("SHA-256")
+        text?.let { md.update(it.toByteArray()) }
+        bytes?.let { md.update(it) }
+        return md.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    /** Хэш собственного значка id — чтобы сообщить собеседникам, менялся он или нет. */
+    fun badgeHash(id: String): String {
+        val b = badges[id]?.takeIf { !it.isEmpty } ?: return ""
+        return sha256Of(b.emoji, b.image?.let { File(badgeDir, it).takeIf { f -> f.exists() }?.readBytes() })
+    }
+    /** Байты картинки своего значка id — для отправки собеседникам. */
+    fun badgeImageBytes(id: String): ByteArray? =
+        badges[id]?.image?.let { File(badgeDir, it).takeIf { f -> f.exists() }?.readBytes() }
+
+    private fun peerBadgeHash(id: String): String {
+        val b = peerBadges[id]?.takeIf { !it.isEmpty } ?: return ""
+        return sha256Of(b.emoji, b.image?.let { File(peerBadgeDir, it).takeIf { f -> f.exists() }?.readBytes() })
+    }
+    /** true — хэш, полученный от собеседника, отличается от уже сохранённого, пора запросить данные. */
+    fun peerBadgeNeedsUpdate(id: String, remoteHash: String): Boolean = remoteHash != peerBadgeHash(id)
+
+    private fun peerBadgeImage(id: String): ImageBitmap? {
+        val v = peerBadgeVersion[id] ?: 0
+        val key = "$id:$v"
+        peerBadgeImageCache[key]?.let { return it }
+        val name = peerBadges[id]?.image ?: return null
+        val f = File(peerBadgeDir, name)
+        if (!f.exists()) return null
+        val bmp = BitmapFactory.decodeFile(f.absolutePath) ?: return null
+        return bmp.asImageBitmap().also { img ->
+            peerBadgeImageCache.keys.filter { it.startsWith("$id:") }.forEach { peerBadgeImageCache.remove(it) }
+            peerBadgeImageCache[key] = img
+        }
+    }
+
+    /** Применить значок, полученный по сети от собеседника id. null/null — собеседник его убрал. */
+    fun receivePeerBadge(id: String, emoji: String?, imageBytes: ByteArray?) {
+        peerBadges[id]?.image?.let { File(peerBadgeDir, it).delete() }
+        if (emoji == null && imageBytes == null) peerBadges.remove(id)
+        else if (imageBytes != null) {
+            val n = "pbadge_${safeId(id)}_${System.currentTimeMillis()}.png"
+            File(peerBadgeDir, n).writeBytes(imageBytes)
+            peerBadges[id] = NameBadge(image = n)
+        } else peerBadges[id] = NameBadge(emoji = emoji)
+        bumpPeerBadge(id)
+        persistPeerBadges()
+    }
+
+    private fun persistPeerBadges() {
+        val o = JSONObject()
+        peerBadges.forEach { (id, b) -> o.put(id, JSONObject().put("emoji", b.emoji ?: "").put("image", b.image ?: "")) }
+        prefs.edit().putString("peer_badges", o.toString()).apply()
+    }
+
+    private fun loadPeerBadges() {
+        runCatching {
+            val o = JSONObject(prefs.getString("peer_badges", null) ?: return)
+            o.keys().forEach { id ->
+                val j = o.getJSONObject(id)
+                val emoji = j.optString("emoji").ifEmpty { null }
+                val image = j.optString("image").ifEmpty { null }?.takeIf { File(peerBadgeDir, it).exists() }
+                if (emoji != null || image != null) peerBadges[id] = NameBadge(emoji, image)
+            }
+        }
+    }
+
     // ---------- Фон профиля ----------
     /** Фон шапки профиля вместо сплошного цвета: узор из значка, своя картинка или своё видео (зацикленное, без звука). Видно только у вас в приложении. */
     data class ProfileBg(val mode: String = "default", val icon: String? = null, val image: String? = null, val video: String? = null) {
@@ -277,15 +357,21 @@ class ThemeManager(context: Context) {
 
     private fun bumpProfileBg(id: String) { profileBgVersion[id] = (profileBgVersion[id] ?: 0) + 1 }
 
-    fun profileBgFor(id: String): ProfileBg = profileBgs[id] ?: ProfileBg()
-    fun profileBgVideoFile(id: String): File? = profileBgs[id]?.video?.let { File(bgDir, it) }?.takeIf { it.exists() }
+    fun profileBgFor(id: String): ProfileBg = profileBgs[id]?.takeIf { !it.isDefault } ?: peerProfileBgs[id] ?: ProfileBg()
+    fun profileBgVideoFile(id: String): File? {
+        val local = profileBgs[id]?.takeIf { !it.isDefault }
+        if (local != null) return local.video?.let { File(bgDir, it) }?.takeIf { it.exists() }
+        return peerProfileBgs[id]?.video?.let { File(peerBgDir, it) }?.takeIf { it.exists() }
+    }
 
     /** Картинка фона профиля. Вызывать внутри композиции: чтение profileBgVersion[id] подписывает экран на изменения. */
     fun profileBgImage(id: String): ImageBitmap? {
+        val local = profileBgs[id]?.takeIf { !it.isDefault }
+        if (local == null) return peerProfileBgImage(id)
         val v = profileBgVersion[id] ?: 0
         val key = "$id:$v"
         profileBgImageCache[key]?.let { return it }
-        val name = profileBgs[id]?.image ?: return null
+        val name = local.image ?: return null
         val f = File(bgDir, name)
         if (!f.exists()) return null
         val bmp = BitmapFactory.decodeFile(f.absolutePath) ?: return null
@@ -355,6 +441,92 @@ class ThemeManager(context: Context) {
         }
     }
 
+    // ---------- Фон профиля собеседника: тот, что он сам транслирует со своего устройства ----------
+    private val peerBgDir = File(dir, "peer_profile_bg").apply { mkdirs() }
+    val peerProfileBgs = mutableStateMapOf<String, ProfileBg>()
+    val peerProfileBgVersion = mutableStateMapOf<String, Int>()
+    private val peerProfileBgImageCache = java.util.concurrent.ConcurrentHashMap<String, ImageBitmap>()
+    private fun bumpPeerProfileBg(id: String) { peerProfileBgVersion[id] = (peerProfileBgVersion[id] ?: 0) + 1 }
+
+    /** Хэш собственного фона профиля id — чтобы сообщить собеседникам, менялся он или нет. */
+    fun profileBgHash(id: String): String {
+        val b = profileBgs[id]?.takeIf { !it.isDefault } ?: return ""
+        val bytes = when (b.mode) {
+            "image" -> b.image?.let { File(bgDir, it).takeIf { f -> f.exists() }?.readBytes() }
+            "video" -> b.video?.let { File(bgDir, it).takeIf { f -> f.exists() }?.readBytes() }
+            else -> null
+        }
+        return sha256Of(b.mode + ":" + (b.icon ?: ""), bytes)
+    }
+    /** Байты картинки/видео своего фона профиля id — для отправки собеседникам. */
+    fun profileBgImageBytes(id: String): ByteArray? =
+        profileBgs[id]?.takeIf { it.mode == "image" }?.image?.let { File(bgDir, it).takeIf { f -> f.exists() }?.readBytes() }
+    fun profileBgVideoBytes(id: String): ByteArray? =
+        profileBgs[id]?.takeIf { it.mode == "video" }?.video?.let { File(bgDir, it).takeIf { f -> f.exists() }?.readBytes() }
+
+    private fun peerProfileBgHash(id: String): String {
+        val b = peerProfileBgs[id]?.takeIf { !it.isDefault } ?: return ""
+        val bytes = when (b.mode) {
+            "image" -> b.image?.let { File(peerBgDir, it).takeIf { f -> f.exists() }?.readBytes() }
+            "video" -> b.video?.let { File(peerBgDir, it).takeIf { f -> f.exists() }?.readBytes() }
+            else -> null
+        }
+        return sha256Of(b.mode + ":" + (b.icon ?: ""), bytes)
+    }
+    /** true — хэш, полученный от собеседника, отличается от уже сохранённого, пора запросить данные. */
+    fun peerProfileBgNeedsUpdate(id: String, remoteHash: String): Boolean = remoteHash != peerProfileBgHash(id)
+
+    private fun peerProfileBgImage(id: String): ImageBitmap? {
+        val v = peerProfileBgVersion[id] ?: 0
+        val key = "$id:$v"
+        peerProfileBgImageCache[key]?.let { return it }
+        val name = peerProfileBgs[id]?.image ?: return null
+        val f = File(peerBgDir, name)
+        if (!f.exists()) return null
+        val bmp = BitmapFactory.decodeFile(f.absolutePath) ?: return null
+        return bmp.asImageBitmap().also { img ->
+            peerProfileBgImageCache.keys.filter { it.startsWith("$id:") }.forEach { peerProfileBgImageCache.remove(it) }
+            peerProfileBgImageCache[key] = img
+        }
+    }
+
+    /** Применить фон профиля, полученный по сети от собеседника id. mode="default" — собеседник его убрал. */
+    fun receivePeerProfileBg(id: String, mode: String, icon: String?, imageBytes: ByteArray?, videoBytes: ByteArray?) {
+        val cur = peerProfileBgs[id]
+        cur?.image?.let { File(peerBgDir, it).delete() }
+        cur?.video?.let { File(peerBgDir, it).delete() }
+        if (mode == "default") peerProfileBgs.remove(id)
+        else {
+            val imgName = imageBytes?.let { b -> "ppbgimg_${safeId(id)}_${System.currentTimeMillis()}.jpg".also { File(peerBgDir, it).writeBytes(b) } }
+            val vidName = videoBytes?.let { b -> "ppbgvid_${safeId(id)}_${System.currentTimeMillis()}.mp4".also { File(peerBgDir, it).writeBytes(b) } }
+            peerProfileBgs[id] = ProfileBg(mode = mode, icon = icon, image = imgName, video = vidName)
+        }
+        bumpPeerProfileBg(id)
+        persistPeerProfileBgs()
+    }
+
+    private fun persistPeerProfileBgs() {
+        val o = JSONObject()
+        peerProfileBgs.forEach { (id, b) ->
+            o.put(id, JSONObject().put("mode", b.mode).put("icon", b.icon ?: "").put("image", b.image ?: "").put("video", b.video ?: ""))
+        }
+        prefs.edit().putString("peer_profile_bgs", o.toString()).apply()
+    }
+
+    private fun loadPeerProfileBgs() {
+        runCatching {
+            val o = JSONObject(prefs.getString("peer_profile_bgs", null) ?: return)
+            o.keys().forEach { id ->
+                val j = o.getJSONObject(id)
+                val mode = j.optString("mode", "default")
+                val icon = j.optString("icon").ifEmpty { null }
+                val image = j.optString("image").ifEmpty { null }?.takeIf { File(peerBgDir, it).exists() }
+                val video = j.optString("video").ifEmpty { null }?.takeIf { File(peerBgDir, it).exists() }
+                if (mode != "default") peerProfileBgs[id] = ProfileBg(mode, icon, image, video)
+            }
+        }
+    }
+
     // ---------- Значки галочек доставки ----------
     /** Один символ для «отправлено» (✓), повторяется дважды для «доставлено/прочитано». «Ждёт отправки» — свой значок. */
     var checkIcon by mutableStateOf(prefs.getString("check_icon", null) ?: "✓")
@@ -371,7 +543,7 @@ class ThemeManager(context: Context) {
         prefs.edit().remove("check_icon").remove("pending_icon").apply()
     }
 
-    init { load(); loadLooks(); loadBadges(); loadProfileBgs() }
+    init { load(); loadLooks(); loadBadges(); loadProfileBgs(); loadPeerBadges(); loadPeerProfileBgs() }
 
     fun select(id: String) { currentId = id; prefs.edit().putString("current", id).apply() }
 

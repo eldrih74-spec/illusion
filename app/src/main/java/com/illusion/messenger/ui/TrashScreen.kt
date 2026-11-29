@@ -1,5 +1,9 @@
 package com.illusion.messenger.ui
 
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -22,7 +26,10 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -51,6 +58,7 @@ import com.illusion.messenger.i18n.LocalStrings
 import com.illusion.messenger.media.AudioPlayer
 import com.illusion.messenger.ui.icons.Ic
 import com.illusion.messenger.media.Images
+import com.illusion.messenger.p2p.P2PNode
 import com.illusion.messenger.theme.LocalAppTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -58,7 +66,8 @@ import kotlinx.coroutines.withContext
 import java.io.File
 
 /**
- * «Хлам»: папка «себе» для файлов и текстов, пересланных из любого чата через обычное меню «Переслать».
+ * «Хлам»: папка «себе» для файлов и текстов — пересланных из любого чата через обычное меню «Переслать»,
+ * а также добавленных прямо с устройства кнопкой «+» (фото/видео из галереи или любой файл).
  * Хранится только на этом телефоне, никуда не отправляется.
  */
 @OptIn(ExperimentalFoundationApi::class)
@@ -75,9 +84,47 @@ fun TrashScreen(nav: Nav) {
     var actionsFor by remember { mutableStateOf<TrashItem?>(null) }
     var toRemove by remember { mutableStateOf<TrashItem?>(null) }
     var toForward by remember { mutableStateOf<TrashItem?>(null) }
+    var addMenu by remember { mutableStateOf(false) }
+
+    val pickPhotoVideo = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri: Uri? ->
+        if (uri != null) scope.launch {
+            val mime = ctx.contentResolver.getType(uri) ?: ""
+            withContext(Dispatchers.IO) {
+                if (mime.startsWith("video/")) {
+                    val bytes = Images.readLimited(ctx, uri, P2PNode.MAX_MEDIA)
+                    if (bytes != null) store.addToTrashFromDevice(MsgKind.VIDEO, bytes, "mp4", null) else null
+                } else {
+                    val bytes = Images.compressPhoto(ctx, uri)
+                    if (bytes != null) store.addToTrashFromDevice(MsgKind.PHOTO, bytes, "jpg", null) else null
+                }
+            } ?: toast(ctx, s["file_too_large"])
+        }
+    }
+    val pickFile = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
+        if (uri != null) scope.launch {
+            val display = withContext(Dispatchers.IO) { (Images.displayName(ctx, uri) ?: "file").replace('/', '_').replace('\\', '_').take(120) }
+            val bytes = withContext(Dispatchers.IO) { Images.readLimited(ctx, uri, P2PNode.MAX_MEDIA) }
+            if (bytes != null) store.addToTrashFromDevice(MsgKind.FILE, bytes, display.substringAfterLast('.', "bin"), display)
+            else toast(ctx, s["file_too_large"])
+        }
+    }
 
     Column(Modifier.fillMaxSize()) {
-        TgTopBar(s["trash_tab"], onBack = { nav.back() })
+        TgTopBar(s["trash_tab"], onBack = { nav.back() }, actions = {
+            Box {
+                IconButton(onClick = { addMenu = true }) { Icon(Ic.Add, null, tint = Color.White) }
+                DropdownMenu(expanded = addMenu, onDismissRequest = { addMenu = false }) {
+                    DropdownMenuItem(text = { Text(s["trash_photo_video"]) }, leadingIcon = { Icon(Ic.Photo, null) }, onClick = {
+                        addMenu = false
+                        pickPhotoVideo.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
+                    })
+                    DropdownMenuItem(text = { Text(s["file"]) }, leadingIcon = { Icon(Ic.InsertDriveFile, null) }, onClick = {
+                        addMenu = false
+                        pickFile.launch("*/*")
+                    })
+                }
+            }
+        })
         if (store.trash.isEmpty()) {
             Box(Modifier.fillMaxSize().padding(28.dp), contentAlignment = Alignment.Center) {
                 Text(s["trash_forward_hint"], color = Color(t.secondary), textAlign = TextAlign.Center)

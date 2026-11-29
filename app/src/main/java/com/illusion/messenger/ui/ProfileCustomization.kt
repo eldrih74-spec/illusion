@@ -120,7 +120,8 @@ fun BadgePickerDialog(id: String, onDismiss: () -> Unit) {
         title = { Text(s["name_badge"]) },
         text = {
             Column {
-                Text(s["badge_hint"], color = Color(t.secondary), fontSize = 12.sp, modifier = Modifier.padding(bottom = 10.dp))
+                val isSelf = id == IllusionApp.instance.store.myId
+                Text(s[if (isSelf) "badge_hint_self" else "badge_hint"], color = Color(t.secondary), fontSize = 12.sp, modifier = Modifier.padding(bottom = 10.dp))
                 PickerRow(Ic.EmojiEmotions, s["badge_emoji"]) { pickingEmoji = true }
                 PickerRow(Ic.Photo, s["badge_own_image"]) { pickImage.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
                 if (!themes.badgeFor(id).isEmpty) PickerRow(Ic.Close, s["badge_none"]) { themes.clearBadge(id); onDismiss() }
@@ -375,7 +376,8 @@ fun ProfileBgPickerDialog(id: String, onDismiss: () -> Unit) {
         title = { Text(s["profile_bg"]) },
         text = {
             Column {
-                Text(s["pbg_hint"], color = Color(t.secondary), fontSize = 12.sp, modifier = Modifier.padding(bottom = 10.dp))
+                val isSelf = id == IllusionApp.instance.store.myId
+                Text(s[if (isSelf) "pbg_hint_self" else "pbg_hint"], color = Color(t.secondary), fontSize = 12.sp, modifier = Modifier.padding(bottom = 10.dp))
                 PickerRow(Ic.Wallpaper, s["pbg_default"]) { themes.clearProfileBg(id); onDismiss() }
                 PickerRow(Ic.EmojiEmotions, s["pbg_icons"]) { pickingIcon = true }
                 PickerRow(Ic.Photo, s["pbg_image"]) { pickImage.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }

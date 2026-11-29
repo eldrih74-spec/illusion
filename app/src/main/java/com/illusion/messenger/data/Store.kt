@@ -351,6 +351,17 @@ class Store(context: Context) {
         save()
     }
 
+    /**
+     * Добавить в «Хлам» файл прямо с устройства (минуя чужой чат): [bytes] уже прочитаны из
+     * выбранного пользователем файла/фото/видео, [ext] — расширение для хранения в media/.
+     * sourceName всегда null — пометки «Переслано от…» здесь не бывает, это не пересылка.
+     */
+    fun addToTrashFromDevice(kind: MsgKind, bytes: ByteArray, ext: String, fileName: String?) = ui {
+        val name = runCatching { saveMedia(bytes, ext) }.getOrNull() ?: return@ui
+        trash.add(0, TrashItem(UUID.randomUUID().toString(), kind, "", name, fileName, System.currentTimeMillis(), null))
+        save()
+    }
+
     fun removeFromTrash(id: String) = ui {
         trash.firstOrNull { it.id == id }?.file?.let { media(it).delete() }
         trash.removeAll { it.id == id }

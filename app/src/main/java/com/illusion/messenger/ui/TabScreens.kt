@@ -308,6 +308,6 @@ fun ProfileScreen(nav: Nav) {
             dismissButton = { TextButton(enabled = !videoBusy, onClick = { videoUri = null }) { Text(s["cancel"]) } }
         )
     }
-    if (showBadgePicker) BadgePickerDialog(store.myId, onDismiss = { showBadgePicker = false })
-    if (showBgPicker) ProfileBgPickerDialog(store.myId, onDismiss = { showBgPicker = false })
+    if (showBadgePicker) BadgePickerDialog(store.myId, onDismiss = { showBadgePicker = false; node.broadcastBadge() })
+    if (showBgPicker) ProfileBgPickerDialog(store.myId, onDismiss = { showBgPicker = false; node.broadcastProfileBg() })
 }
