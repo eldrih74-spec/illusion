@@ -251,6 +251,71 @@ private fun cropVideoView(v: TextureView, vw: Int, vh: Int) {
     v.setTransform(android.graphics.Matrix().apply { setScale(vw * scale / viewW, vh * scale / viewH, viewW / 2f, viewH / 2f) })
 }
 
+/**
+ * Оформление профиля собеседника «как в Telegram»: показывает значок у имени и фон профиля
+ * ровно так, как их выбрал сам собеседник — независимо от того, что вы могли настроить лично
+ * для себя в этом чате (личная настройка всё равно остаётся в приоритете в самом профиле,
+ * а в этом окне всегда видно оригинал, который транслирует собеседник).
+ */
+@Composable
+fun PeerDecorationDialog(id: String, onDismiss: () -> Unit) {
+    val themes = IllusionApp.instance.themes
+    val s = LocalStrings.current
+    val t = LocalAppTheme.current
+    val badge = themes.peerBadgeOnly(id)
+    val bg = themes.peerProfileBgOnly(id)
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(s["peer_decoration"]) },
+        text = {
+            Column {
+                Text(s["peer_decoration_hint"], color = Color(t.secondary), fontSize = 12.sp, modifier = Modifier.padding(bottom = 14.dp))
+
+                Text(s["peer_badge_label"], color = Color(t.text), fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                Spacer(Modifier.height(8.dp))
+                if (badge == null) {
+                    Text(s["peer_badge_none"], color = Color(t.secondary), fontSize = 13.sp)
+                } else {
+                    Box(
+                        Modifier.size(56.dp).clip(CircleShape).background(Color.White).border(0.5.dp, Color.Black.copy(alpha = 0.12f), CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (badge.image != null) {
+                            val img = themes.peerBadgeImageOnly(id)
+                            if (img != null) Image(img, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize().clip(CircleShape))
+                        } else if (badge.emoji != null) {
+                            Text(badge.emoji, fontSize = 28.sp)
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(18.dp))
+                Text(s["peer_bg_label"], color = Color(t.text), fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                Spacer(Modifier.height(8.dp))
+                if (bg == null) {
+                    Text(s["peer_bg_none"], color = Color(t.secondary), fontSize = 13.sp)
+                } else {
+                    Box(Modifier.fillMaxWidth().height(160.dp).clip(RoundedCornerShape(16.dp)).background(Color(t.primary))) {
+                        when (bg.mode) {
+                            "icons" -> if (bg.icon != null) IconPatternBg(bg.icon, Modifier.matchParentSize())
+                            "image" -> {
+                                val img = themes.peerProfileBgImageOnly(id)
+                                if (img != null) Image(img, null, contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize())
+                            }
+                            "video" -> {
+                                val file = themes.peerProfileBgVideoFileOnly(id)
+                                if (file != null) key(file.absolutePath) { LoopingVideoBg(file, Modifier.matchParentSize()) }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text(s["close"]) } }
+    )
+}
+
 /** Готовые значки «отправлено/прочитано» на выбор, плюс можно поставить свой через стандартную сетку эмодзи. */
 val CHECK_ICON_PRESETS = listOf("✓", "✔", "☑", "●", "★", "♥")
 val PENDING_ICON_PRESETS = listOf("🕓", "⏳", "⌛", "…")

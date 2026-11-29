@@ -89,6 +89,7 @@ private fun UserProfileBody(nav: Nav, peerId: String) {
     var showHeaderMenu by remember { mutableStateOf(false) }
     var showBadgePicker by remember { mutableStateOf(false) }
     var showBgPicker by remember { mutableStateOf(false) }
+    var showPeerDecoration by remember { mutableStateOf(false) }
     var viewer by remember { mutableStateOf<File?>(null) }
     var pendingVideo by remember { mutableStateOf(false) }
 
@@ -117,6 +118,7 @@ private fun UserProfileBody(nav: Nav, peerId: String) {
                     Icon(Ic.MoreVert, null, tint = Color.White)
                 }
                 DropdownMenu(expanded = showHeaderMenu, onDismissRequest = { showHeaderMenu = false }) {
+                    DropdownMenuItem(text = { Text(s["peer_decoration"]) }, onClick = { showHeaderMenu = false; showPeerDecoration = true })
                     DropdownMenuItem(text = { Text(s["name_badge"]) }, onClick = { showHeaderMenu = false; showBadgePicker = true })
                     DropdownMenuItem(text = { Text(s["profile_bg"]) }, onClick = { showHeaderMenu = false; showBgPicker = true })
                 }
@@ -225,6 +227,7 @@ private fun UserProfileBody(nav: Nav, peerId: String) {
     if (showMute) MuteDialog(peerId, onDismiss = { showMute = false })
     if (showBadgePicker) BadgePickerDialog(peerId, onDismiss = { showBadgePicker = false })
     if (showBgPicker) ProfileBgPickerDialog(peerId, onDismiss = { showBgPicker = false })
+    if (showPeerDecoration) PeerDecorationDialog(peerId, onDismiss = { showPeerDecoration = false })
     if (showTimer) AlertDialog(
         onDismissRequest = { showTimer = false },
         confirmButton = { TextButton(onClick = { showTimer = false }) { Text(s["ok"]) } },

@@ -300,6 +300,12 @@ class ThemeManager(context: Context) {
     /** true — хэш, полученный от собеседника, отличается от уже сохранённого, пора запросить данные. */
     fun peerBadgeNeedsUpdate(id: String, remoteHash: String): Boolean = remoteHash != peerBadgeHash(id)
 
+    /** Значок, который собеседник сам выбрал себе — напрямую, без учёта вашей личной настройки для него.
+     *  null — собеседник ничего не транслировал (не настроил, либо вы ещё не подключались после того, как он это сделал). */
+    fun peerBadgeOnly(id: String): NameBadge? = peerBadges[id]?.takeIf { !it.isEmpty }
+    /** Картинка этого значка собеседника (если это картинка, а не эмодзи). */
+    fun peerBadgeImageOnly(id: String): ImageBitmap? = peerBadgeImage(id)
+
     private fun peerBadgeImage(id: String): ImageBitmap? {
         val v = peerBadgeVersion[id] ?: 0
         val key = "$id:$v"
@@ -476,6 +482,13 @@ class ThemeManager(context: Context) {
     }
     /** true — хэш, полученный от собеседника, отличается от уже сохранённого, пора запросить данные. */
     fun peerProfileBgNeedsUpdate(id: String, remoteHash: String): Boolean = remoteHash != peerProfileBgHash(id)
+
+    /** Фон профиля, который собеседник сам выбрал себе — напрямую, без учёта вашей личной настройки для него.
+     *  null — собеседник ничего не транслировал (не настроил, либо вы ещё не подключались после того, как он это сделал). */
+    fun peerProfileBgOnly(id: String): ProfileBg? = peerProfileBgs[id]?.takeIf { !it.isDefault }
+    fun peerProfileBgImageOnly(id: String): ImageBitmap? = peerProfileBgImage(id)
+    fun peerProfileBgVideoFileOnly(id: String): File? =
+        peerProfileBgs[id]?.video?.let { File(peerBgDir, it) }?.takeIf { it.exists() }
 
     private fun peerProfileBgImage(id: String): ImageBitmap? {
         val v = peerProfileBgVersion[id] ?: 0
