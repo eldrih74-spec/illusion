@@ -22,8 +22,8 @@ android {
         minSdk = 26
         targetSdk = 34
         // При КАЖДОМ обновлении увеличивайте versionCode на 1 и меняйте versionName
-        versionCode = 37
-        versionName = "2.5.14"
+        versionCode = 38
+        versionName = "2.5.15"
         // Куда приложение смотрит за обновлениями.
         // В GitHub Actions подставляется автоматически (переменная GITHUB_REPOSITORY = «логин/репозиторий»).
         // Отдельный публичный репозиторий для релизов — переменная ILLUSION_RELEASES_REPO.

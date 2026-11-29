@@ -78,6 +78,7 @@ import com.illusion.messenger.theme.IllusionTheme
 import com.illusion.messenger.theme.LocalAppTheme
 import com.illusion.messenger.update.UpdateChecker
 import com.illusion.messenger.theme.SeasonalTheme
+import com.illusion.messenger.theme.SeasonalThemes
 import com.illusion.messenger.update.UpdateResult
 import kotlinx.coroutines.launch
 import java.util.UUID
@@ -491,7 +492,9 @@ fun ThemesScreen(nav: Nav) {
                 ThemeCard(
                     th = th,
                     selected = tm.currentId == th.id,
-                    seasonal = tm.activeSeasonalConfig()?.takeIf { it.theme.id == th.id },
+                    // Превью всегда показывает свою анимацию (как в Telegram), независимо от того, активна ли эта
+                    // праздничная тема по дате и выбрана ли она сейчас — иначе в обычный день все карточки стоят на месте.
+                    seasonal = SeasonalThemes.all.firstOrNull { it.theme.id == th.id },
                     onSelect = { tm.select(th.id) },
                     onCopy = { copyToClipboard(ctx, tm.export(th)); toast(ctx, s["copied"]) },
                     onEdit = if (!th.builtIn) ({ nav.go(Screen.ThemeEdit(th.id)) }) else null,
