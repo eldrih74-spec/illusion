@@ -21,6 +21,10 @@ class Store(context: Context) {
     private val main = Handler(Looper.getMainLooper())
     private val writer = Executors.newSingleThreadExecutor()
     private val dbFile = File(context.filesDir, "data.json")
+    // Отдельный лёгкий файл для «Хлама» (избранные смайлики/стикеры и сохранённые файлы/тексты):
+    // даже если основной data.json повредится при вылете или ошибка парсинга затронет старые чаты,
+    // «Хлам» не очистится. Дублируется также в data.json для обратной совместимости и бэкапов.
+    private val trashFile = File(context.filesDir, "trash.json")
     val mediaDir = File(context.filesDir, "media").apply { mkdirs() }
     private val appCtx = context.applicationContext
 
@@ -369,12 +373,14 @@ class Store(context: Context) {
     fun isFavoriteEmoji(token: String) = token in favoriteEmoji
     fun toggleFavoriteEmoji(token: String) = ui {
         if (!favoriteEmoji.remove(token)) favoriteEmoji.add(token)
+        saveTrash()
         save()
     }
 
     fun isFavoriteSticker(file: String) = file in favoriteStickers
     fun toggleFavoriteSticker(file: String) = ui {
         if (!favoriteStickers.remove(file)) favoriteStickers.add(file)
+        saveTrash()
         save()
     }
 
@@ -389,6 +395,7 @@ class Store(context: Context) {
         }
         if (file != null && copy == null) return@ui   // исходный файл уже удалён — нечего копировать
         trash.add(0, TrashItem(UUID.randomUUID().toString(), kind, text, copy, fileName, System.currentTimeMillis(), sourceName))
+        saveTrash()
         save()
     }
 
@@ -400,12 +407,14 @@ class Store(context: Context) {
     fun addToTrashFromDevice(kind: MsgKind, bytes: ByteArray, ext: String, fileName: String?) = ui {
         val name = runCatching { saveMedia(bytes, ext) }.getOrNull() ?: return@ui
         trash.add(0, TrashItem(UUID.randomUUID().toString(), kind, "", name, fileName, System.currentTimeMillis(), null))
+        saveTrash()
         save()
     }
 
     fun removeFromTrash(id: String) = ui {
         trash.firstOrNull { it.id == id }?.file?.let { media(it).delete() }
         trash.removeAll { it.id == id }
+        saveTrash()
         save()
     }
 
@@ -457,82 +466,197 @@ class Store(context: Context) {
         })
         o.put("favEmoji", JSONArray(favoriteEmoji))
         o.put("favStickers", JSONArray(favoriteStickers))
-        o.put("trash", JSONArray().apply {
-            trash.forEach { ti ->
-                put(JSONObject().put("id", ti.id).put("kind", ti.kind.name).put("text", ti.text)
-                    .put("file", ti.file ?: "").put("fname", ti.fileName ?: "").put("ts", ti.ts).put("src", ti.sourceName ?: ""))
-            }
-        })
+        o.put("trash", trashJsonArray())
         val text = o.toString()
+        val trashText = trashJsonString()
         writer.execute {
             if (frozen) return@execute
-            try {
-                val tmp = File(dbFile.path + ".tmp")
-                tmp.writeText(text)
-                if (!tmp.renameTo(dbFile)) { dbFile.writeText(text); tmp.delete() }
-            } catch (e: Exception) { Log.e("Store", "save failed", e) }
+            writeAtomically(trashFile, trashText)
+            writeAtomically(dbFile, text)
         }
     }
 
+    private fun trashJsonArray() = JSONArray().apply {
+        trash.forEach { ti ->
+            put(JSONObject().put("id", ti.id).put("kind", ti.kind.name).put("text", ti.text)
+                .put("file", ti.file ?: "").put("fname", ti.fileName ?: "").put("ts", ti.ts).put("src", ti.sourceName ?: ""))
+        }
+    }
+
+    private fun trashJsonString(): String = JSONObject()
+        .put("favEmoji", JSONArray(favoriteEmoji))
+        .put("favStickers", JSONArray(favoriteStickers))
+        .put("trash", trashJsonArray())
+        .toString()
+
+    private fun saveTrash() {
+        if (frozen) return
+        val trashText = trashJsonString()
+        writer.execute {
+            if (frozen) return@execute
+            writeAtomically(trashFile, trashText)
+        }
+    }
+
+    private fun writeAtomically(target: File, text: String) {
+        try {
+            val tmp = File(target.path + ".tmp")
+            val bak = File(target.path + ".bak")
+            tmp.writeText(text)
+            // Сначала сохраняем предыдущую исправную версию в .bak, и только затем подменяем основной файл.
+            if (target.exists() && target.length() > 0L) {
+                runCatching { target.copyTo(bak, overwrite = true) }
+            }
+            if (!tmp.renameTo(target)) {
+                target.writeText(text)
+                tmp.delete()
+            }
+        } catch (e: Exception) { Log.e("Store", "save failed: ${target.name}", e) }
+    }
+
+    private fun readJsonSafely(target: File): JSONObject? {
+        for (candidate in listOf(target, File(target.path + ".bak"), File(target.path + ".tmp"))) {
+            if (!candidate.exists() || candidate.length() == 0L) continue
+            val parsed = runCatching { JSONObject(candidate.readText()) }.getOrNull()
+            if (parsed != null) return parsed
+        }
+        return null
+    }
+
     private fun JSONArray?.objects(): List<JSONObject> =
-        if (this == null) emptyList() else (0 until length()).map { getJSONObject(it) }
+        if (this == null) emptyList() else (0 until length()).mapNotNull { runCatching { getJSONObject(it) }.getOrNull() }
 
     private fun JSONArray?.strings(): List<String> =
-        if (this == null) emptyList() else (0 until length()).map { getString(it) }
+        if (this == null) emptyList() else (0 until length()).mapNotNull { runCatching { getString(it) }.getOrNull() }
+
+    private fun loadTrashFromJson(o: JSONObject) {
+        runCatching {
+            favoriteEmoji.clear()
+            favoriteEmoji.addAll(o.optJSONArray("favEmoji").strings())
+        }
+        runCatching {
+            favoriteStickers.clear()
+            favoriteStickers.addAll(o.optJSONArray("favStickers").strings())
+        }
+        runCatching {
+            trash.clear()
+            o.optJSONArray("trash").objects().forEach { ti ->
+                runCatching {
+                    val id = ti.optString("id").ifEmpty { UUID.randomUUID().toString() }
+                    trash.add(TrashItem(
+                        id,
+                        runCatching { MsgKind.valueOf(ti.optString("kind", "TEXT")) }.getOrDefault(MsgKind.TEXT),
+                        ti.optString("text"),
+                        ti.optString("file").ifEmpty { null },
+                        ti.optString("fname").ifEmpty { null },
+                        ti.optLong("ts", 0L),
+                        ti.optString("src").ifEmpty { null }
+                    ))
+                }
+            }
+        }
+    }
 
     private fun load() {
-        if (!dbFile.exists()) return
-        try {
-            val o = JSONObject(dbFile.readText())
-            o.optJSONArray("peers").objects().forEach {
-                peers.add(Peer(it.getString("id"), it.optString("name", "?"), it.optString("host").ifEmpty { null },
-                    it.optInt("port", 47474), it.optString("ik").ifEmpty { null }, it.optBoolean("ver"), it.optInt("dis"),
-                    it.optBoolean("ct", true)))
+        val o = readJsonSafely(dbFile)
+        if (o != null) {
+            runCatching {
+                o.optJSONArray("peers").objects().forEach {
+                    runCatching {
+                        peers.add(Peer(it.getString("id"), it.optString("name", "?"), it.optString("host").ifEmpty { null },
+                            it.optInt("port", 47474), it.optString("ik").ifEmpty { null }, it.optBoolean("ver"), it.optInt("dis"),
+                            it.optBoolean("ct", true)))
+                    }
+                }
             }
-            o.optJSONArray("messages").objects().forEach {
-                val r = it.optJSONObject("reacts")
-                val reacts = HashMap<String, String>()
-                r?.keys()?.forEach { k -> reacts[k] = r.getString(k) }
-                messages.add(ChatMessage(
-                    it.getString("id"), it.getString("peer"), it.optBoolean("out"),
-                    runCatching { MsgKind.valueOf(it.getString("kind")) }.getOrDefault(MsgKind.TEXT),
-                    it.optString("text"), it.optString("file").ifEmpty { null }, it.optLong("ts"), it.optInt("st"),
-                    it.optString("fname").ifEmpty { null }, it.optString("reply").ifEmpty { null },
-                    reacts, it.optBoolean("edited"), it.optLong("exp"),
-                    it.optString("sender").ifEmpty { null }, it.optJSONArray("pto").strings(),
-                    it.optString("sig").ifEmpty { null }, it.optInt("ttl"), it.optString("otext").ifEmpty { null },
-                    it.optJSONArray("ehist").objects().map { h -> h.getString("text") to h.optLong("at") },
-                    it.optString("fwd").ifEmpty { null }
-                ))
+            runCatching {
+                o.optJSONArray("messages").objects().forEach {
+                    runCatching {
+                        val r = it.optJSONObject("reacts")
+                        val reacts = HashMap<String, String>()
+                        r?.keys()?.forEach { k -> reacts[k] = r.optString(k) }
+                        messages.add(ChatMessage(
+                            it.getString("id"), it.getString("peer"), it.optBoolean("out"),
+                            runCatching { MsgKind.valueOf(it.optString("kind", "TEXT")) }.getOrDefault(MsgKind.TEXT),
+                            it.optString("text"), it.optString("file").ifEmpty { null }, it.optLong("ts"), it.optInt("st"),
+                            it.optString("fname").ifEmpty { null }, it.optString("reply").ifEmpty { null },
+                            reacts, it.optBoolean("edited"), it.optLong("exp"),
+                            it.optString("sender").ifEmpty { null }, it.optJSONArray("pto").strings(),
+                            it.optString("sig").ifEmpty { null }, it.optInt("ttl"), it.optString("otext").ifEmpty { null },
+                            it.optJSONArray("ehist").objects().mapNotNull { h -> runCatching { h.getString("text") to h.optLong("at") }.getOrNull() },
+                            it.optString("fwd").ifEmpty { null }
+                        ))
+                    }
+                }
             }
-            o.optJSONObject("pins")?.let { po -> po.keys().forEach { chat -> pins[chat] = po.optJSONArray(chat).strings() } }
-            o.optJSONArray("groups").objects().forEach { g ->
-                groups.add(Group(g.getString("id"), g.optString("name"), g.optString("owner"),
-                    g.optJSONArray("members").strings(), g.optInt("dis"), g.optBoolean("left")))
+            runCatching {
+                o.optJSONObject("pins")?.let { po -> po.keys().forEach { chat -> pins[chat] = po.optJSONArray(chat).strings() } }
             }
-            o.optJSONArray("folders").objects().forEach { fo ->
-                folders.add(ChatFolder(fo.getString("id"), fo.optString("name"), fo.optString("icon", "\ud83d\udcc1"),
-                    fo.optJSONArray("chats").strings()))
+            runCatching {
+                o.optJSONArray("groups").objects().forEach { g ->
+                    runCatching {
+                        groups.add(Group(g.getString("id"), g.optString("name"), g.optString("owner"),
+                            g.optJSONArray("members").strings(), g.optInt("dis"), g.optBoolean("left")))
+                    }
+                }
             }
-            tombstones.addAll(o.optJSONArray("tomb").strings())
-            o.optJSONArray("emojis").objects().forEach { emojis.add(CustomEmoji(it.getString("code"), it.getString("file"))) }
-            o.optJSONArray("packs").objects().forEach { p ->
-                packs.add(StickerPack(p.getString("id"), p.optString("name"),
-                    p.optJSONArray("stickers").objects().map { Sticker(it.getString("id"), it.getString("file")) }))
+            runCatching {
+                o.optJSONArray("folders").objects().forEach { fo ->
+                    runCatching {
+                        folders.add(ChatFolder(fo.getString("id"), fo.optString("name"), fo.optString("icon", "\ud83d\udcc1"),
+                            fo.optJSONArray("chats").strings()))
+                    }
+                }
             }
-            favoriteEmoji.addAll(o.optJSONArray("favEmoji").strings())
-            favoriteStickers.addAll(o.optJSONArray("favStickers").strings())
-            o.optJSONArray("trash").objects().forEach { ti ->
-                trash.add(TrashItem(
-                    ti.getString("id"),
-                    runCatching { MsgKind.valueOf(ti.optString("kind", "TEXT")) }.getOrDefault(MsgKind.TEXT),
-                    ti.optString("text"),
-                    ti.optString("file").ifEmpty { null },
-                    ti.optString("fname").ifEmpty { null },
-                    ti.optLong("ts", 0L),
-                    ti.optString("src").ifEmpty { null }
-                ))
+            runCatching { tombstones.addAll(o.optJSONArray("tomb").strings()) }
+            runCatching {
+                o.optJSONArray("emojis").objects().forEach {
+                    runCatching { emojis.add(CustomEmoji(it.getString("code"), it.getString("file"))) }
+                }
             }
-        } catch (e: Exception) { Log.e("Store", "load failed", e) }
+            runCatching {
+                o.optJSONArray("packs").objects().forEach { p ->
+                    runCatching {
+                        packs.add(StickerPack(p.getString("id"), p.optString("name"),
+                            p.optJSONArray("stickers").objects().mapNotNull { s ->
+                                runCatching { Sticker(s.getString("id"), s.getString("file")) }.getOrNull()
+                            }))
+                    }
+                }
+            }
+            loadTrashFromJson(o)
+        }
+        // Если есть отдельный файл trash.json и в нём непустые данные (или основной data.json не загрузился/потерял поля),
+        // подгружаем/дополняем «Хлам» из него, а при первом обновлении создаём trash.json из data.json.
+        val separate = readJsonSafely(trashFile)
+        if (separate != null) {
+            if (trash.isEmpty() && favoriteEmoji.isEmpty() && favoriteStickers.isEmpty()) {
+                loadTrashFromJson(separate)
+            } else {
+                // Отдельный файл свежее — объединяем без дублей, чтобы ничего не пропало после вылета
+                val existingTrashIds = trash.mapTo(HashSet()) { it.id }
+                separate.optJSONArray("trash").objects().forEach { ti ->
+                    runCatching {
+                        val id = ti.optString("id")
+                        if (id.isNotEmpty() && id !in existingTrashIds) {
+                            trash.add(TrashItem(
+                                id,
+                                runCatching { MsgKind.valueOf(ti.optString("kind", "TEXT")) }.getOrDefault(MsgKind.TEXT),
+                                ti.optString("text"),
+                                ti.optString("file").ifEmpty { null },
+                                ti.optString("fname").ifEmpty { null },
+                                ti.optLong("ts", 0L),
+                                ti.optString("src").ifEmpty { null }
+                            ))
+                            existingTrashIds.add(id)
+                        }
+                    }
+                }
+                separate.optJSONArray("favEmoji").strings().forEach { if (it !in favoriteEmoji) favoriteEmoji.add(it) }
+                separate.optJSONArray("favStickers").strings().forEach { if (it !in favoriteStickers) favoriteStickers.add(it) }
+            }
+        } else if (trash.isNotEmpty() || favoriteEmoji.isNotEmpty() || favoriteStickers.isNotEmpty()) {
+            writeAtomically(trashFile, trashJsonString())
+        }
     }
 }

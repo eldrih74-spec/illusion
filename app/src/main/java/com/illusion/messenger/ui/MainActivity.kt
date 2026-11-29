@@ -189,7 +189,7 @@ class MainActivity : ComponentActivity() {
                         val showBar = nav.onTabRoot
                         Box(Modifier.fillMaxSize()) {
                         CompositionLocalProvider(LocalBottomInset provides if (showBar) (BOTTOM_BAR_HEIGHT + 40).dp else 0.dp) {
-                        Surface(Modifier.fillMaxSize().glassSource(glass), color = Color(theme.background)) {
+                        Surface(Modifier.fillMaxSize().then(if (showBar) Modifier.glassSource(glass) else Modifier), color = Color(theme.background)) {
                           SwipeNavHost(nav) { sc ->
                             when (sc) {
                                 Screen.Chats -> ChatListScreen(nav)

@@ -564,6 +564,23 @@ private fun ChatScreenBody(nav: Nav, peerId: String) {
 
     Box(Modifier.fillMaxSize().background(Color(t.chatBg)).onGloballyPositioned { boxOrigin = it.boundsInRoot().topLeft }) {
         val menuBlur by animateDpAsState(if (menuFor != null) 14.dp else 0.dp, label = "menuBlur")
+        val rev = remember(msgs) { msgs.asReversed() }
+        val floatingDate by remember(rev, s) {
+            derivedStateOf {
+                val topIdx = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: return@derivedStateOf null
+                val ts = rev.getOrNull(topIdx)?.ts ?: return@derivedStateOf null
+                val nowCal = Calendar.getInstance()
+                val msgCal = Calendar.getInstance().apply { timeInMillis = ts }
+                val yestCal = Calendar.getInstance().apply { add(Calendar.DAY_OF_YEAR, -1) }
+                when {
+                    nowCal.get(Calendar.YEAR) == msgCal.get(Calendar.YEAR) &&
+                        nowCal.get(Calendar.DAY_OF_YEAR) == msgCal.get(Calendar.DAY_OF_YEAR) -> s["today"]
+                    yestCal.get(Calendar.YEAR) == msgCal.get(Calendar.YEAR) &&
+                        yestCal.get(Calendar.DAY_OF_YEAR) == msgCal.get(Calendar.DAY_OF_YEAR) -> s["yesterday"]
+                    else -> SimpleDateFormat("d MMMM", Locale.getDefault()).format(Date(ts))
+                }
+            }
+        }
         Box(Modifier.fillMaxSize().then(if (menuBlur > 0.dp) Modifier.blur(menuBlur) else Modifier)) {
             // 1. Фон и лента сообщений помечаются glassSource(chatGlass), чтобы верхняя шапка,
             // закреплённое сообщение и нижний чат-бар размывали всё, что прокручивается под ними.
@@ -578,24 +595,6 @@ private fun ChatScreenBody(nav: Nav, peerId: String) {
                         Modifier.fillMaxSize().graphicsLayer { translationY = parallaxY.coerceIn(-80f, 80f); scaleX = 1.06f; scaleY = 1.06f },
                         contentScale = ContentScale.Crop)
                     Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = app.themes.dimFor(peerId))))
-                }
-
-                val rev = remember(msgs) { msgs.asReversed() }
-                val floatingDate by remember(rev, s) {
-                    derivedStateOf {
-                        val topIdx = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: return@derivedStateOf null
-                        val ts = rev.getOrNull(topIdx)?.ts ?: return@derivedStateOf null
-                        val nowCal = Calendar.getInstance()
-                        val msgCal = Calendar.getInstance().apply { timeInMillis = ts }
-                        val yestCal = Calendar.getInstance().apply { add(Calendar.DAY_OF_YEAR, -1) }
-                        when {
-                            nowCal.get(Calendar.YEAR) == msgCal.get(Calendar.YEAR) &&
-                                nowCal.get(Calendar.DAY_OF_YEAR) == msgCal.get(Calendar.DAY_OF_YEAR) -> s["today"]
-                            yestCal.get(Calendar.YEAR) == msgCal.get(Calendar.YEAR) &&
-                                yestCal.get(Calendar.DAY_OF_YEAR) == msgCal.get(Calendar.DAY_OF_YEAR) -> s["yesterday"]
-                            else -> SimpleDateFormat("d MMMM", Locale.getDefault()).format(Date(ts))
-                        }
-                    }
                 }
 
                 LazyColumn(
@@ -646,22 +645,23 @@ private fun ChatScreenBody(nav: Nav, peerId: String) {
                         }
                     }
                 }
+            }
 
-                androidx.compose.animation.AnimatedVisibility(
-                    visible = listState.isScrollInProgress && floatingDate != null,
-                    enter = fadeIn(),
-                    exit = fadeOut(),
-                    modifier = Modifier.align(Alignment.TopCenter).padding(top = topInset + 8.dp)
-                ) {
-                    GlassSurface(chatGlass, CircleShape, blur = 18.dp) {
-                        Text(
-                            floatingDate.orEmpty(),
-                            color = Color(t.text),
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
-                        )
-                    }
+            // Плавающая дата — вынесена наружу из glassSource(chatGlass), чтобы не рисовать слой в момент его записи.
+            androidx.compose.animation.AnimatedVisibility(
+                visible = listState.isScrollInProgress && floatingDate != null,
+                enter = fadeIn(),
+                exit = fadeOut(),
+                modifier = Modifier.align(Alignment.TopCenter).padding(top = topInset + 8.dp)
+            ) {
+                GlassSurface(chatGlass, CircleShape, blur = 18.dp) {
+                    Text(
+                        floatingDate.orEmpty(),
+                        color = Color(t.text),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                    )
                 }
             }
 

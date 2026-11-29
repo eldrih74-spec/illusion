@@ -31,6 +31,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.LaunchedEffect
@@ -81,7 +82,13 @@ import kotlin.math.sin
 class GlassState {
     var layer: GraphicsLayer? by mutableStateOf(null)
     var sourcePos by mutableStateOf(Offset.Zero)
+    internal var recording = false
+    internal var recorded = false
 }
+
+// Защита от вложенных GraphicsLayer.record (например, при переходах или вложенных экранах) —
+// Android RenderNode не допускает запись одного GraphicsLayer внутри записи другого.
+private var activeGlassRecordDepth = 0
 
 /** Отступ снизу, чтобы последний элемент списка не прятался под нижней панелью. */
 val LocalBottomInset = staticCompositionLocalOf { 0.dp }
@@ -95,16 +102,38 @@ fun Modifier.glassSource(state: GlassState): Modifier = this
 @Composable
 private fun rememberLayerFor(state: GlassState): GraphicsLayer {
     val l = rememberGraphicsLayer()
-    if (state.layer !== l) state.layer = l
+    if (state.layer !== l) {
+        state.layer = l
+        state.recorded = false
+    }
+    DisposableEffect(l) {
+        onDispose {
+            if (state.layer === l) {
+                state.layer = null
+                state.recorded = false
+            }
+        }
+    }
     return l
 }
 
 private fun GlassSourceElement(state: GlassState): Modifier = Modifier.drawWithContent {
-        val layer = state.layer
-        if (layer == null) { drawContent(); return@drawWithContent }
-        layer.record { this@drawWithContent.drawContent() }
-        drawLayer(layer)
+    val layer = state.layer
+    if (layer == null || activeGlassRecordDepth > 0 || state.recording) {
+        drawContent()
+        return@drawWithContent
     }
+    activeGlassRecordDepth++
+    state.recording = true
+    try {
+        layer.record { this@drawWithContent.drawContent() }
+        state.recorded = true
+    } finally {
+        state.recording = false
+        activeGlassRecordDepth--
+    }
+    drawLayer(layer)
+}
 
 /** Слой нужно создать внутри композиции — вызовите один раз там, где создаётся GlassState. */
 @Composable
@@ -126,7 +155,8 @@ fun GlassSurface(
 ) {
     val t = LocalAppTheme.current
     var myPos by remember { mutableStateOf(Offset.Zero) }
-    val alpha = tintAlpha ?: if (glassBlurSupported && state != null) (if (t.dark) 0.50f else 0.58f) else 0.90f
+    val blurReady = state != null && glassBlurSupported && state.layer != null && state.recorded && !state.recording
+    val alpha = tintAlpha ?: if (blurReady) (if (t.dark) 0.50f else 0.58f) else 0.90f
     val tint = (tintColor ?: Color(t.background)).copy(alpha = alpha)
     val edge = Brush.verticalGradient(
         if (t.dark) listOf(
@@ -153,16 +183,18 @@ fun GlassSurface(
             .onGloballyPositioned { myPos = it.positionInRoot() }
     ) {
         // 1. Размытое отражение того, что под панелью
-        if (state != null && glassBlurSupported) Box(
+        if (blurReady) Box(
             Modifier.matchParentSize()
                 .graphicsLayer {
                     val r = blur.toPx()
-                    renderEffect = BlurEffect(r, r, TileMode.Clamp)
+                    if (r > 0f) renderEffect = BlurEffect(r, r, TileMode.Clamp)
                     clip = true
                 }
                 .drawBehind {
-                    val l = state.layer ?: return@drawBehind
-                    translate(state.sourcePos.x - myPos.x, state.sourcePos.y - myPos.y) { drawLayer(l) }
+                    val s = state ?: return@drawBehind
+                    if (s.recording || !s.recorded) return@drawBehind
+                    val l = s.layer ?: return@drawBehind
+                    translate(s.sourcePos.x - myPos.x, s.sourcePos.y - myPos.y) { drawLayer(l) }
                 }
         )
         // 2. Тонировка, многослойный блик и стеклянная кромка с верхней подсветкой

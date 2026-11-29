@@ -33,7 +33,7 @@ import javax.crypto.spec.SecretKeySpec
 object Backup {
     private val MAGIC = "ILLUSIONBK1".toByteArray()
     private const val SEG = 1 shl 20
-    private val NAME_RE = Regex("(meta|data|themes|languages)\\.json|media/[A-Za-z0-9._-]+")
+    private val NAME_RE = Regex("(meta|data|trash|themes|languages)\\.json|media/[A-Za-z0-9._-]+")
 
     private fun key(pw: String, salt: ByteArray) = SecretKeySpec(
         SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
@@ -119,6 +119,7 @@ object Backup {
             z.write(JSONObject().put("v", 1).put("id", app.store.myId).put("name", app.store.myName).toString().toByteArray())
             z.closeEntry()
             put("data.json", File(ctx.filesDir, "data.json"))
+            put("trash.json", File(ctx.filesDir, "trash.json"))
             put("themes.json", File(ctx.filesDir, "themes.json"))
             put("languages.json", File(ctx.filesDir, "languages.json"))
             app.store.mediaDir.listFiles()?.forEach { put("media/" + it.name, it) }
@@ -156,9 +157,11 @@ object Backup {
             store.flush()
             store.mediaDir.listFiles()?.forEach { it.delete() }
             File(tmp, "media").listFiles()?.forEach { it.copyTo(File(store.mediaDir, it.name), overwrite = true) }
-            for (n in listOf("data.json", "themes.json", "languages.json")) {
+            for (n in listOf("data.json", "trash.json", "themes.json", "languages.json")) {
                 val src = File(tmp, n)
                 val dst = File(ctx.filesDir, n)
+                File(dst.path + ".bak").delete()
+                File(dst.path + ".tmp").delete()
                 if (src.exists()) src.copyTo(dst, overwrite = true) else dst.delete()
             }
             ctx.getSharedPreferences("illusion", Context.MODE_PRIVATE).edit()
