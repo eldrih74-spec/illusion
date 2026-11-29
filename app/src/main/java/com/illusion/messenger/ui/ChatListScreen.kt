@@ -115,7 +115,11 @@ fun ChatListScreen(nav: Nav) {
                     titleContent = if (!searching) ({
                         // modifier = fillMaxWidth(), чтобы световой блик "пробегал" от самого угла шапки
                         // до её правого края, а не только до конца букв самого названия.
-                        IllusionAppear((seasonal?.theme?.icon?.let { "$it " } ?: "") + s["app_name"], modifier = Modifier.fillMaxWidth())
+                        IllusionAppear(
+                            (seasonal?.theme?.icon?.let { "$it " } ?: "") + s["app_name"],
+                            modifier = Modifier.fillMaxWidth(),
+                            idleAnim = IllusionApp.instance.themes.titleIdleAnim
+                        )
                     }) else null,
                     actions = {
                         IconButton(onClick = { searching = !searching; if (!searching) query = "" }) {

@@ -228,6 +228,7 @@ fun SettingsAppearanceScreen(nav: Nav) {
             SettingsItem(Ic.Palette, s["themes"], app.themes.current.name) { nav.go(Screen.Themes) }
             SettingsItem(Ic.Language, s["languages"], app.langs.current.name) { nav.go(Screen.Languages) }
             IconStyleItem()
+            TitleIdleAnimItem()
             SwitchItem(Ic.EmojiEmotions, s["noto_emoji"], s["noto_emoji_hint"], NotoEmoji.volumetric) { NotoEmoji.volumetric = it }
             if (NotoEmoji.volumetric) SwitchItem(Ic.Palette, s["own_emoji"], s["own_emoji_hint"], NotoEmoji.own) { NotoEmoji.own = it }
             if (NotoEmoji.volumetric) SwitchItem(Ic.Movie, s["noto_anim"], s["noto_anim_hint"], NotoEmoji.animated) { NotoEmoji.animated = it }

@@ -15,11 +15,19 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.asComposeRenderEffect
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.unit.TextUnit
+import com.illusion.messenger.IllusionApp
+import com.illusion.messenger.theme.TitleIdleAnim
 import kotlinx.coroutines.launch
 import kotlin.math.atan2
 import kotlin.math.cos
@@ -141,14 +149,23 @@ fun TgTopBar(
  * Используется на главном экране чатов для заголовка "Иллюзия".
  */
 @Composable
-fun IllusionAppear(text: String, modifier: Modifier = Modifier) {
+fun IllusionAppear(
+    text: String,
+    modifier: Modifier = Modifier,
+    idleAnim: TitleIdleAnim = IllusionApp.instance.themes.titleIdleAnim,
+    skipEntrance: Boolean = false,
+    fontSize: TextUnit = 19.sp
+) {
     val iceColor = Color(0xFFEAF2FF)
     val accentColor = Color(0xFF6FB7FF)
+    val auroraColor = Color(0xFFB794FF)
     // text.toList() бьёт строку по UTF-16 code unit — эмодзи вне базовой плоскости (surrogate pair,
     // напр. 🎄/🎃/🐰/🌷) разваливаются на 2 "осиротевших" половинки, каждая рисуется как "?" — отсюда "??" вместо значка.
     // Берём целые code points, чтобы такой эмодзи оставался одним "символом" анимации.
     val letters = remember(text) { text.codePoints().toArray().map { String(Character.toChars(it)) } }
-    val letterProgress = remember(text) { letters.map { Animatable(0f) } }
+    val letterProgress = remember(text, skipEntrance) {
+        letters.map { Animatable(if (skipEntrance) 1f else 0f) }
+    }
     val shimmer = remember(text) { Animatable(-0.6f) }
     val scatter = remember(text) {
         letters.mapIndexed { i, _ ->
@@ -159,15 +176,64 @@ fun IllusionAppear(text: String, modifier: Modifier = Modifier) {
         }
     }
 
-    LaunchedEffect(text) {
-        letterProgress.forEachIndexed { i, anim ->
-            launch {
-                delay(i * 70L)
-                anim.animateTo(1f, tween(620, easing = FastOutSlowInEasing))
+    // Непрерывная фаза для режимов ожидания (волна, дыхание, северное сияние).
+    val infinite = rememberInfiniteTransition(label = "title_idle")
+    val wavePhase by infinite.animateFloat(
+        initialValue = 0f,
+        targetValue = (2.0 * Math.PI).toFloat(),
+        animationSpec = infiniteRepeatable(tween(2400, easing = LinearEasing), RepeatMode.Restart),
+        label = "wave"
+    )
+    val breathPhase by infinite.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(1800, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+        label = "breath"
+    )
+    val auroraPhase by infinite.animateFloat(
+        initialValue = 0f,
+        targetValue = (2.0 * Math.PI).toFloat(),
+        animationSpec = infiniteRepeatable(tween(3400, easing = LinearEasing), RepeatMode.Restart),
+        label = "aurora"
+    )
+
+    LaunchedEffect(text, idleAnim, skipEntrance) {
+        if (!skipEntrance) {
+            letterProgress.forEachIndexed { i, anim ->
+                launch {
+                    delay(i * 70L)
+                    anim.animateTo(1f, tween(620, easing = FastOutSlowInEasing))
+                }
             }
+            delay(letters.size * 70L + 320L)
+            shimmer.animateTo(1.6f, tween(900, easing = LinearEasing))
+        } else {
+            letterProgress.forEach { it.snapTo(1f) }
         }
-        delay(letters.size * 70L + 320L)
-        shimmer.animateTo(1.6f, tween(900, easing = LinearEasing))
+
+        when (idleAnim) {
+            TitleIdleAnim.SHIMMER -> {
+                while (true) {
+                    delay(if (skipEntrance) 1100L else 2800L)
+                    shimmer.snapTo(-0.4f)
+                    shimmer.animateTo(1.4f, tween(1150, easing = FastOutSlowInEasing))
+                }
+            }
+            TitleIdleAnim.GHOST -> {
+                while (true) {
+                    delay(if (skipEntrance) 1200L else 3200L)
+                    letterProgress.forEachIndexed { i, anim ->
+                        launch {
+                            delay(i * 35L)
+                            anim.animateTo(0.45f, tween(380, easing = FastOutSlowInEasing))
+                            anim.animateTo(1f, tween(520, easing = FastOutSlowInEasing))
+                        }
+                    }
+                    delay(letters.size * 35L + 950L)
+                }
+            }
+            else -> Unit
+        }
     }
 
     Box(modifier) {
@@ -175,19 +241,52 @@ fun IllusionAppear(text: String, modifier: Modifier = Modifier) {
             letters.forEachIndexed { i, c ->
                 val p = letterProgress.getOrNull(i)?.value ?: 1f
                 val off = scatter.getOrNull(i) ?: Offset.Zero
+
+                // Дополнительные сдвиги/цвет для выбранного режима ожидания
+                val idleY = if (idleAnim == TitleIdleAnim.WAVE && p >= 0.99f) {
+                    sin(wavePhase - i * 0.55f) * 3.5f
+                } else 0f
+                val idleScale = when {
+                    idleAnim == TitleIdleAnim.WAVE && p >= 0.99f -> 1f + 0.04f * cos(wavePhase - i * 0.55f)
+                    idleAnim == TitleIdleAnim.BREATH && p >= 0.99f -> 0.98f + 0.04f * breathPhase
+                    else -> 1f
+                }
+                val idleAlpha = if (idleAnim == TitleIdleAnim.BREATH && p >= 0.99f) {
+                    0.74f + 0.26f * breathPhase
+                } else 1f
+                val letterColor = if (idleAnim == TitleIdleAnim.AURORA) {
+                    val t = ((sin(auroraPhase - i * 0.45f) + 1f) * 0.5f).coerceIn(0f, 1f)
+                    if (t < 0.5f) lerp(iceColor, accentColor, t * 2f)
+                    else lerp(accentColor, auroraColor, (t - 0.5f) * 2f)
+                } else iceColor
+
                 Box {
+                    // Эхо-свечение для режима «Дыхание и свечение»
+                    if (idleAnim == TitleIdleAnim.BREATH && p >= 0.99f) {
+                        Text(
+                            text = c,
+                            color = accentColor,
+                            fontSize = fontSize,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.graphicsLayer {
+                                alpha = 0.14f + 0.28f * breathPhase
+                                scaleX = 1.05f + 0.05f * breathPhase
+                                scaleY = 1.05f + 0.05f * breathPhase
+                            }
+                        )
+                    }
                     // Основная буква — «собирается» из дымки к своему месту, без поворота.
                     Text(
-                        text = c.toString(),
-                        color = iceColor,
-                        fontSize = 19.sp,
+                        text = c,
+                        color = letterColor,
+                        fontSize = fontSize,
                         fontWeight = FontWeight.SemiBold,
                         modifier = Modifier.graphicsLayer {
-                            alpha = p
-                            scaleX = 0.7f + 0.3f * p
-                            scaleY = 0.7f + 0.3f * p
+                            alpha = p * idleAlpha
+                            scaleX = (0.7f + 0.3f * p) * idleScale
+                            scaleY = (0.7f + 0.3f * p) * idleScale
                             translationX = off.x * (1f - p)
-                            translationY = off.y * (1f - p)
+                            translationY = off.y * (1f - p) + idleY
                             if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
                                 val blur = (1f - p) * 10f + 0.0001f
                                 renderEffect = android.graphics.RenderEffect
@@ -199,9 +298,9 @@ fun IllusionAppear(text: String, modifier: Modifier = Modifier) {
                     // Частицы-«эхо» акцентного цвета, растворяющиеся по пути к букве — ощущение собирающейся дымки.
                     if (p < 1f) {
                         Text(
-                            text = c.toString(),
+                            text = c,
                             color = accentColor,
-                            fontSize = 19.sp,
+                            fontSize = fontSize,
                             fontWeight = FontWeight.SemiBold,
                             modifier = Modifier.graphicsLayer {
                                 alpha = (1f - p) * 0.3f
@@ -221,7 +320,7 @@ fun IllusionAppear(text: String, modifier: Modifier = Modifier) {
                 }
             }
         }
-        if (shimmer.value > -0.6f) {
+        if (shimmer.value > -0.6f && shimmer.value < 1.55f) {
             Box(
                 Modifier
                     .matchParentSize()

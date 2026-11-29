@@ -26,6 +26,20 @@ import java.io.File
 import java.security.MessageDigest
 import java.util.UUID
 
+/** Варианты анимации заголовка «Иллюзия» в режиме ожидания на главном экране. */
+enum class TitleIdleAnim(val key: String) {
+    SHIMMER("shimmer"),
+    WAVE("wave"),
+    BREATH("breath"),
+    GHOST("ghost"),
+    AURORA("aurora"),
+    NONE("none");
+
+    companion object {
+        fun fromKey(k: String?): TitleIdleAnim = entries.firstOrNull { it.key == k } ?: SHIMMER
+    }
+}
+
 /** Тема «Иллюзии». Цвета — ARGB Int. Экспортируется в JSON, можно делиться с друзьями. */
 data class IllusionTheme(
     val id: String,
@@ -555,6 +569,17 @@ class ThemeManager(context: Context) {
     fun resetCheckIcons() {
         checkIcon = "✓"; pendingIcon = "🕓"
         prefs.edit().remove("check_icon").remove("pending_icon").apply()
+    }
+
+    // ---------- Анимация заголовка «Иллюзия» в режиме ожидания ----------
+    var titleIdleAnim by mutableStateOf(
+        TitleIdleAnim.fromKey(prefs.getString("title_idle_anim", null))
+    )
+        private set
+
+    fun updateTitleIdleAnim(v: TitleIdleAnim) {
+        titleIdleAnim = v
+        prefs.edit().putString("title_idle_anim", v.key).apply()
     }
 
     // ---------- Сезонные темы: автоматическое включение/возврат по дате ----------
