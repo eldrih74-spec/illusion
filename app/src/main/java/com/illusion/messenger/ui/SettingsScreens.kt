@@ -63,6 +63,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.illusion.messenger.BuildConfig
@@ -86,30 +87,7 @@ fun SettingsScreen(nav: Nav) {
     val s = LocalStrings.current
     val t = LocalAppTheme.current
     val ctx = LocalContext.current
-    val scope = rememberCoroutineScope()
     var name by remember { mutableStateOf(store.myName) }
-    var checking by remember { mutableStateOf(false) }
-    var showCheckIcons by remember { mutableStateOf(false) }
-    var update by remember { mutableStateOf<UpdateResult.Available?>(null) }
-    var downloading by remember { mutableStateOf(false) }
-    var downloadProgress by remember { mutableFloatStateOf(0f) }
-    var bg by remember { mutableStateOf(IllusionService.enabled(ctx)) }
-    var pinDialog by remember { mutableStateOf(false) }
-    var backupMode by remember { mutableStateOf<String?>(null) }   // "export" | "import"
-    var backupUri by remember { mutableStateOf<Uri?>(null) }
-
-    val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
-        if (uri != null) { backupUri = uri; backupMode = "export" }
-    }
-    val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) { backupUri = uri; backupMode = "import" }
-    }
-    val wpLauncher = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        if (uri != null) scope.launch {
-            val b = withContext(Dispatchers.IO) { Images.compressPhoto(ctx, uri, 1920) }
-            if (b != null) app.themes.setWallpaper(b) else toast(ctx, s["photo_failed"])
-        }
-    }
 
     Column(Modifier.fillMaxSize()) {
         TgTopBar(s["settings"], onBack = if (nav.stack.size > 1) ({ nav.back() }) else null)
@@ -130,7 +108,49 @@ fun SettingsScreen(nav: Nav) {
                     Icon(Ic.Check, null, tint = Color(t.accent))
                 }
             }
-            SectionHeader(s["network"])
+
+            SectionHeader(s["settings"])
+            CategoryRow(Ic.Wifi, s["network"],
+                app.node.myAddresses().joinToString(", ") { "$it:${P2PNode.PORT}" }.ifEmpty { s["no_network"] }) { nav.go(Screen.SettingsNetwork) }
+            CategoryRow(Ic.Palette, s["appearance"], app.themes.current.name + " · " + app.langs.current.name) { nav.go(Screen.SettingsAppearance) }
+            CategoryRow(Ic.EmojiEmotions, s["emoji_stickers"],
+                s["my_emoji"] + ": " + store.emojis.size + " · " + s["stickers"] + ": " + store.packs.size) { nav.go(Screen.SettingsContent) }
+            CategoryRow(Ic.Notifications, s["notifications_bg"], if (IllusionService.enabled(ctx)) s["pin_on"] else s["pin_off"]) { nav.go(Screen.SettingsNotifications) }
+            CategoryRow(Ic.Lock, s["privacy"], if (app.lock.enabled) s["pin_on"] else s["pin_off"]) { nav.go(Screen.SettingsPrivacy) }
+            CategoryRow(Ic.Info, s["about"], BuildConfig.VERSION_NAME) { nav.go(Screen.SettingsAbout) }
+            Spacer(Modifier.height(24.dp + LocalBottomInset.current))
+        }
+    }
+}
+
+/** Строка-категория с шевроном — открывает подэкран настроек. */
+@Composable
+fun CategoryRow(icon: ImageVector, title: String, subtitle: String? = null, onClick: () -> Unit) {
+    val t = LocalAppTheme.current
+    Row(
+        Modifier.roundedRow().clickable(onClick = onClick).padding(horizontal = 10.dp, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        IconTile(icon)
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, color = Color(t.text), fontSize = 16.sp)
+            if (subtitle != null) Text(subtitle, color = Color(t.secondary), fontSize = 13.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+        }
+        Icon(Ic.ChevronRight, null, tint = Color(t.secondary))
+    }
+}
+
+// ============================== Сеть ==============================
+@Composable
+fun SettingsNetworkScreen(nav: Nav) {
+    val app = IllusionApp.instance
+    val s = LocalStrings.current
+    val t = LocalAppTheme.current
+    val ctx = LocalContext.current
+    Column(Modifier.fillMaxSize()) {
+        TgTopBar(s["network"], onBack = { nav.back() })
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
             SettingsItem(Ic.Wifi, s["my_address"],
                 app.node.myAddresses().joinToString(", ") { "$it:${P2PNode.PORT}" }.ifEmpty { s["no_network"] }) {}
 
@@ -159,7 +179,20 @@ fun SettingsScreen(nav: Nav) {
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
             )
 
-            SectionHeader(s["notifications_bg"])
+            Spacer(Modifier.height(24.dp + LocalBottomInset.current))
+        }
+    }
+}
+
+// ============================== Уведомления и фон ==============================
+@Composable
+fun SettingsNotificationsScreen(nav: Nav) {
+    val ctx = LocalContext.current
+    val s = LocalStrings.current
+    var bg by remember { mutableStateOf(IllusionService.enabled(ctx)) }
+    Column(Modifier.fillMaxSize()) {
+        TgTopBar(s["notifications_bg"], onBack = { nav.back() })
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
             NotificationSoundItem()
             SwitchItem(Ic.Notifications, s["bg_mode"], s["bg_mode_hint"], bg) { v ->
                 bg = v; IllusionService.setEnabled(ctx, v)
@@ -168,7 +201,28 @@ fun SettingsScreen(nav: Nav) {
                 runCatching { ctx.startActivity(Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) }
             }
 
-            SectionHeader(s["appearance"])
+            Spacer(Modifier.height(24.dp + LocalBottomInset.current))
+        }
+    }
+}
+
+// ============================== Оформление ==============================
+@Composable
+fun SettingsAppearanceScreen(nav: Nav) {
+    val app = IllusionApp.instance
+    val s = LocalStrings.current
+    val t = LocalAppTheme.current
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val wpLauncher = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) scope.launch {
+            val b = withContext(Dispatchers.IO) { Images.compressPhoto(ctx, uri, 1920) }
+            if (b != null) app.themes.setWallpaper(b) else toast(ctx, s["photo_failed"])
+        }
+    }
+    Column(Modifier.fillMaxSize()) {
+        TgTopBar(s["appearance"], onBack = { nav.back() })
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
             SettingsItem(Ic.Palette, s["themes"], app.themes.current.name) { nav.go(Screen.Themes) }
             SettingsItem(Ic.Language, s["languages"], app.langs.current.name) { nav.go(Screen.Languages) }
             IconStyleItem()
@@ -191,12 +245,53 @@ fun SettingsScreen(nav: Nav) {
                 }
             }
 
-            SectionHeader(s["emoji_stickers"])
+            Spacer(Modifier.height(24.dp + LocalBottomInset.current))
+        }
+    }
+}
+
+// ============================== Смайлики и стикеры ==============================
+@Composable
+fun SettingsContentScreen(nav: Nav) {
+    val app = IllusionApp.instance
+    val store = app.store
+    val s = LocalStrings.current
+    var showCheckIcons by remember { mutableStateOf(false) }
+    Column(Modifier.fillMaxSize()) {
+        TgTopBar(s["emoji_stickers"], onBack = { nav.back() })
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
             SettingsItem(Ic.EmojiEmotions, s["my_emoji"], "${store.emojis.size}") { nav.go(Screen.EmojiManager) }
             SettingsItem(Ic.Collections, s["stickers"], "${store.packs.size}") { nav.go(Screen.StickerManager) }
             SettingsItem(Ic.Check, s["check_icons"], app.themes.checkIcon + " " + app.themes.checkIcon) { showCheckIcons = true }
 
-            SectionHeader(s["privacy"])
+            Spacer(Modifier.height(24.dp + LocalBottomInset.current))
+        }
+    }
+    if (showCheckIcons) CheckIconsPickerDialog(onDismiss = { showCheckIcons = false })
+}
+
+// ============================== Конфиденциальность ==============================
+@Composable
+fun SettingsPrivacyScreen(nav: Nav) {
+    val app = IllusionApp.instance
+    val s = LocalStrings.current
+    val t = LocalAppTheme.current
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var pinDialog by remember { mutableStateOf(false) }
+    var backupMode by remember { mutableStateOf<String?>(null) }   // "export" | "import"
+    var backupUri by remember { mutableStateOf<Uri?>(null) }
+
+    val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
+        if (uri != null) { backupUri = uri; backupMode = "export" }
+    }
+    val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) { backupUri = uri; backupMode = "import" }
+    }
+
+    Column(Modifier.fillMaxSize()) {
+        TgTopBar(s["privacy"], onBack = { nav.back() })
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
             SettingsItem(Ic.Password, s["pin_code"], if (app.lock.enabled) s["pin_on"] else s["pin_off"]) { pinDialog = true }
             SwitchItem(Ic.VisibilityOff, s["secure_screen"], s["secure_hint"], app.lock.secure) { app.lock.updateSecure(it) }
             SettingsItem(Ic.Backup, s["backup_export"], s["backup_hint"]) {
@@ -205,7 +300,71 @@ fun SettingsScreen(nav: Nav) {
             }
             SettingsItem(Ic.Restore, s["backup_import"]) { importLauncher.launch(arrayOf("*/*")) }
 
-            SectionHeader(s["about"])
+            Spacer(Modifier.height(24.dp + LocalBottomInset.current))
+        }
+    }
+
+    if (pinDialog) PinDialog { pinDialog = false }
+
+    val mode = backupMode
+    val uri = backupUri
+    if (mode != null && uri != null) {
+        var pw by remember { mutableStateOf("") }
+        var err by remember { mutableStateOf<String?>(null) }
+        var busy by remember { mutableStateOf(false) }
+        val exporting = mode == "export"
+        AlertDialog(
+            onDismissRequest = { if (!busy) backupMode = null },
+            title = { Text(if (exporting) s["backup_export"] else s["backup_import"]) },
+            text = {
+                Column {
+                    Text(if (exporting) s["backup_hint"] else s["restore_confirm"], fontSize = 14.sp)
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(pw, { pw = it }, label = { Text(s["password"]) }, singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
+                    if (busy) Text(s["please_wait"], color = Color(t.secondary))
+                    err?.let { Text(it, color = Color(0xFFE53935)) }
+                }
+            },
+            confirmButton = {
+                TextButton(enabled = !busy, onClick = {
+                    if (exporting && pw.length < 6) { err = s["password_short"]; return@TextButton }
+                    busy = true; err = null
+                    scope.launch {
+                        val r = withContext(Dispatchers.IO) {
+                            runCatching { if (exporting) Backup.export(ctx, uri, pw) else Backup.restore(ctx, uri, pw) }
+                        }
+                        busy = false
+                        if (r.isSuccess) {
+                            backupMode = null
+                            if (exporting) toast(ctx, s["backup_done"]) else Backup.restartApp(ctx)
+                        } else {
+                            err = if (exporting) s["backup_failed"] + ": " + r.exceptionOrNull()?.message else s["restore_bad"]
+                        }
+                    }
+                }) { Text(s["ok"]) }
+            },
+            dismissButton = { TextButton(enabled = !busy, onClick = { backupMode = null }) { Text(s["cancel"]) } }
+        )
+    }
+}
+
+// ============================== О приложении ==============================
+@Composable
+fun SettingsAboutScreen(nav: Nav) {
+    val s = LocalStrings.current
+    val t = LocalAppTheme.current
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var checking by remember { mutableStateOf(false) }
+    var update by remember { mutableStateOf<UpdateResult.Available?>(null) }
+    var downloading by remember { mutableStateOf(false) }
+    var downloadProgress by remember { mutableFloatStateOf(0f) }
+
+    Column(Modifier.fillMaxSize()) {
+        TgTopBar(s["about"], onBack = { nav.back() })
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
             SettingsItem(Ic.SystemUpdate, s["check_updates"] + if (checking) " …" else "",
                 s["version"] + " " + BuildConfig.VERSION_NAME + " (" + BuildConfig.VERSION_CODE + ")") {
                 if (checking) return@SettingsItem
@@ -259,52 +418,6 @@ fun SettingsScreen(nav: Nav) {
             dismissButton = {
                 TextButton(enabled = !downloading, onClick = { update = null }) { Text(s["cancel"]) }
             }
-        )
-    }
-
-    if (pinDialog) PinDialog { pinDialog = false }
-    if (showCheckIcons) CheckIconsPickerDialog(onDismiss = { showCheckIcons = false })
-
-    val mode = backupMode
-    val uri = backupUri
-    if (mode != null && uri != null) {
-        var pw by remember { mutableStateOf("") }
-        var err by remember { mutableStateOf<String?>(null) }
-        var busy by remember { mutableStateOf(false) }
-        val exporting = mode == "export"
-        AlertDialog(
-            onDismissRequest = { if (!busy) backupMode = null },
-            title = { Text(if (exporting) s["backup_export"] else s["backup_import"]) },
-            text = {
-                Column {
-                    Text(if (exporting) s["backup_hint"] else s["restore_confirm"], fontSize = 14.sp)
-                    Spacer(Modifier.height(8.dp))
-                    OutlinedTextField(pw, { pw = it }, label = { Text(s["password"]) }, singleLine = true,
-                        visualTransformation = PasswordVisualTransformation(),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
-                    if (busy) Text(s["please_wait"], color = Color(t.secondary))
-                    err?.let { Text(it, color = Color(0xFFE53935)) }
-                }
-            },
-            confirmButton = {
-                TextButton(enabled = !busy, onClick = {
-                    if (exporting && pw.length < 6) { err = s["password_short"]; return@TextButton }
-                    busy = true; err = null
-                    scope.launch {
-                        val r = withContext(Dispatchers.IO) {
-                            runCatching { if (exporting) Backup.export(ctx, uri, pw) else Backup.restore(ctx, uri, pw) }
-                        }
-                        busy = false
-                        if (r.isSuccess) {
-                            backupMode = null
-                            if (exporting) toast(ctx, s["backup_done"]) else Backup.restartApp(ctx)
-                        } else {
-                            err = if (exporting) s["backup_failed"] + ": " + r.exceptionOrNull()?.message else s["restore_bad"]
-                        }
-                    }
-                }) { Text(s["ok"]) }
-            },
-            dismissButton = { TextButton(enabled = !busy, onClick = { backupMode = null }) { Text(s["cancel"]) } }
         )
     }
 }

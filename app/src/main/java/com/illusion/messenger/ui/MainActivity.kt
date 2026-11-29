@@ -61,6 +61,12 @@ sealed interface Screen {
     data class ChatLook(val peerId: String) : Screen
     data class UserProfile(val peerId: String) : Screen
     data object Trash : Screen
+    data object SettingsNetwork : Screen
+    data object SettingsAppearance : Screen
+    data object SettingsContent : Screen
+    data object SettingsNotifications : Screen
+    data object SettingsPrivacy : Screen
+    data object SettingsAbout : Screen
 }
 
 /** Простейшая навигация со стеком (живёт в Application → переживает поворот экрана). */
@@ -167,6 +173,12 @@ class MainActivity : ComponentActivity() {
                                 is Screen.Chat -> key(sc.peerId) { ChatScreen(nav, sc.peerId) }
                                 Screen.NewChat -> NewChatScreen(nav)
                                 Screen.Settings -> SettingsScreen(nav)
+                                Screen.SettingsNetwork -> SettingsNetworkScreen(nav)
+                                Screen.SettingsAppearance -> SettingsAppearanceScreen(nav)
+                                Screen.SettingsContent -> SettingsContentScreen(nav)
+                                Screen.SettingsNotifications -> SettingsNotificationsScreen(nav)
+                                Screen.SettingsPrivacy -> SettingsPrivacyScreen(nav)
+                                Screen.SettingsAbout -> SettingsAboutScreen(nav)
                                 Screen.Themes -> ThemesScreen(nav)
                                 is Screen.ThemeEdit -> key(sc.id) { ThemeEditScreen(nav, sc.id) }
                                 Screen.Languages -> LanguagesScreen(nav)
