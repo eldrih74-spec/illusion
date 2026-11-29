@@ -23,6 +23,7 @@ import android.graphics.BitmapFactory
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.security.MessageDigest
 import java.util.UUID
 
 /** Тема «Иллюзии». Цвета — ARGB Int. Экспортируется в JSON, можно делиться с друзьями. */
