@@ -138,7 +138,7 @@ fun ChatListScreen(nav: Nav) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 LazyRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     item {
-                        FolderChip(s["folders_all"], selectedFolder == null, t) { selectedFolder = null }
+                        FolderChip(s["folders_all"], selectedFolder == null, t, onClick = { selectedFolder = null })
                     }
                     items(store.folders, key = { it.id }) { f ->
                         FolderChip(f.icon + " " + f.name, selectedFolder == f.id, t,

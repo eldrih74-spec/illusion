@@ -493,7 +493,12 @@ private fun ChatScreenBody(nav: Nav, peerId: String) {
         val wp = app.themes.wallpaperFor(peerId)
         if (wp != null) {
             val img = remember(wp.absolutePath) { Images.load(wp, 1920) }
-            if (img != null) Image(img, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            // Эффект параллакса: обои сдвигаются медленнее самого списка сообщений, создавая ощущение глубины,
+            // плюс лёгкий масштаб, чтобы при сдвиге не было видно края картинки.
+            val parallaxY = listState.firstVisibleItemScrollOffset * 0.08f + listState.firstVisibleItemIndex * 2.5f
+            if (img != null) Image(img, null,
+                Modifier.fillMaxSize().graphicsLayer { translationY = parallaxY.coerceIn(-80f, 80f); scaleX = 1.06f; scaleY = 1.06f },
+                contentScale = ContentScale.Crop)
             Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = app.themes.dimFor(peerId))))
         }
         val menuBlur by animateDpAsState(if (menuFor != null) 14.dp else 0.dp, label = "menuBlur")
