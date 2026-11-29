@@ -131,6 +131,7 @@ fun ProfileScreen(nav: Nav) {
     var avatarMenu by remember { mutableStateOf(false) }
     var showBadgePicker by remember { mutableStateOf(false) }
     var showBgPicker by remember { mutableStateOf(false) }
+    var showNameEdit by remember { mutableStateOf(false) }
     var avatarBusy by remember { mutableStateOf(false) }
     val hasAvatar = (Avatars.version[store.myId] ?: 0).let { Avatars.has(store.myId) }
 
@@ -222,6 +223,9 @@ fun ProfileScreen(nav: Nav) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(store.myName, color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
                     NameBadge(store.myId, 20.dp)
+                    IconButton(onClick = { name = store.myName; showNameEdit = true }, modifier = Modifier.size(28.dp)) {
+                        Icon(Ic.Edit, null, tint = Color.White, modifier = Modifier.size(16.dp))
+                    }
                 }
                 Text(
                     if (node.relay.status == "online") s["relay_online"] else s["tab_profile_local"],
@@ -310,4 +314,17 @@ fun ProfileScreen(nav: Nav) {
     }
     if (showBadgePicker) BadgePickerDialog(store.myId, onDismiss = { showBadgePicker = false; node.broadcastBadge() })
     if (showBgPicker) ProfileBgPickerDialog(store.myId, onDismiss = { showBgPicker = false; node.broadcastProfileBg() })
+    if (showNameEdit) AlertDialog(
+        onDismissRequest = { showNameEdit = false },
+        title = { Text(s["my_name"]) },
+        text = {
+            OutlinedTextField(name, { name = it.take(40) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                store.setName(name.trim()); node.broadcastName(); showNameEdit = false; toast(ctx, s["save"] + " \u2713")
+            }) { Text(s["save"]) }
+        },
+        dismissButton = { TextButton(onClick = { showNameEdit = false }) { Text(s["cancel"]) } }
+    )
 }

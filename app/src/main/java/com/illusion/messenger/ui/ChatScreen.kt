@@ -488,6 +488,8 @@ private fun ChatScreenBody(nav: Nav, peerId: String) {
 
     var boxOrigin by remember { mutableStateOf(Offset.Zero) }
     Box(Modifier.fillMaxSize().background(Color(t.chatBg)).onGloballyPositioned { boxOrigin = it.boundsInRoot().topLeft }) {
+        val seasonal = app.themes.activeSeasonalConfig()
+        if (seasonal != null) SeasonalParticles(seasonal, modifier = Modifier.fillMaxSize(), count = 9, alpha = 0.35f)
         val wp = app.themes.wallpaperFor(peerId)
         if (wp != null) {
             val img = remember(wp.absolutePath) { Images.load(wp, 1920) }

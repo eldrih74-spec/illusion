@@ -84,7 +84,7 @@ val PROFILE_BG_ICONS = listOf("\u2764\ufe0f", "\u2b50", "\ud83d\udd25", "\ud83c\
 class ThemeManager(context: Context) {
     private val file = File(context.filesDir, "themes.json")
     private val prefs = context.getSharedPreferences("illusion_theme", Context.MODE_PRIVATE)
-    val themes = mutableStateListOf<IllusionTheme>().apply { addAll(BUILT_IN_THEMES) }
+    val themes = mutableStateListOf<IllusionTheme>().apply { addAll(BUILT_IN_THEMES); addAll(SeasonalThemes.all.map { it.theme }) }
     var currentId by mutableStateOf(prefs.getString("current", "tg_day") ?: "tg_day")
         private set
     val current: IllusionTheme get() = themes.firstOrNull { it.id == currentId } ?: themes.first()
@@ -557,7 +557,32 @@ class ThemeManager(context: Context) {
         prefs.edit().remove("check_icon").remove("pending_icon").apply()
     }
 
-    init { load(); loadLooks(); loadBadges(); loadProfileBgs(); loadPeerBadges(); loadPeerProfileBgs() }
+    // ---------- Сезонные темы: автоматическое включение/возврат по дате ----------
+    /** Конфигурация анимации активной сейчас темы (null — текущая тема не сезонная). */
+    fun activeSeasonalConfig(): SeasonalTheme? = SeasonalThemes.all.firstOrNull { it.theme.id == currentId }
+
+    /**
+     * Проверяет, наступил ли сезон одной из праздничных тем, и переключает на неё автоматически;
+     * когда сезон заканчивается — возвращает ту тему, что была выбрана до него.
+     * Вызывается при каждом запуске приложения (достаточно для ежедневной проверки).
+     */
+    private fun checkSeasonalAutoSwitch() {
+        val active = SeasonalThemes.activeToday()
+        val activeSavedId = prefs.getString("seasonal_active", null)
+        if (active != null) {
+            if (activeSavedId != active.theme.id) {
+                if (activeSavedId == null) prefs.edit().putString("theme_before_seasonal", currentId).apply()
+                prefs.edit().putString("seasonal_active", active.theme.id).apply()
+                select(active.theme.id)
+            }
+        } else if (activeSavedId != null) {
+            val before = prefs.getString("theme_before_seasonal", "tg_night") ?: "tg_night"
+            prefs.edit().remove("seasonal_active").remove("theme_before_seasonal").apply()
+            select(before)
+        }
+    }
+
+    init { load(); loadLooks(); loadBadges(); loadProfileBgs(); loadPeerBadges(); loadPeerProfileBgs(); checkSeasonalAutoSwitch() }
 
     fun select(id: String) { currentId = id; prefs.edit().putString("current", id).apply() }
 

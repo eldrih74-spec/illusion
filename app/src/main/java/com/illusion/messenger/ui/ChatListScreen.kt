@@ -97,15 +97,23 @@ fun ChatListScreen(nav: Nav) {
 
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
-            TgTopBar(
-                title = s["app_name"],
-                titleContent = if (!searching) ({ IllusionAppear(s["app_name"]) }) else null,
-                actions = {
-                    IconButton(onClick = { searching = !searching; if (!searching) query = "" }) {
-                        Icon(if (searching) Ic.Close else Ic.Search, null, tint = Color.White)
+            val seasonal = IllusionApp.instance.themes.activeSeasonalConfig()
+            Box {
+                if (seasonal != null) SeasonalParticles(
+                    seasonal, modifier = Modifier.fillMaxWidth().height(64.dp), count = 7, alpha = 0.55f
+                )
+                TgTopBar(
+                    title = s["app_name"],
+                    titleContent = if (!searching) ({
+                        IllusionAppear((seasonal?.theme?.icon?.let { "$it " } ?: "") + s["app_name"])
+                    }) else null,
+                    actions = {
+                        IconButton(onClick = { searching = !searching; if (!searching) query = "" }) {
+                            Icon(if (searching) Ic.Close else Ic.Search, null, tint = Color.White)
+                        }
                     }
-                }
-            )
+                )
+            }
             if (searching) OutlinedTextField(
                 value = query, onValueChange = { query = it }, singleLine = true,
                 placeholder = { Text(s["search"]) },
