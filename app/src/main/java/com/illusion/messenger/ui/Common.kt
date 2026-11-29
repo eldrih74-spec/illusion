@@ -12,6 +12,15 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.asComposeRenderEffect
+import kotlinx.coroutines.launch
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.sin
@@ -48,6 +57,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -95,6 +105,8 @@ fun TgTopBar(
     subtitleContent: (@Composable () -> Unit)? = null,
     /** Значок рядом с заголовком (см. NameBadge). */
     titleBadge: (@Composable () -> Unit)? = null,
+    /** Свой композабл вместо обычного Text(title) — например, анимация появления. */
+    titleContent: (@Composable () -> Unit)? = null,
     actions: @Composable RowScope.() -> Unit = {}
 ) {
     val t = LocalAppTheme.current
@@ -109,7 +121,8 @@ fun TgTopBar(
             if (leading != null) { leading(); Spacer(Modifier.width(10.dp)) }
             Column(Modifier.weight(1f).then(if (onTitleClick != null) Modifier.clickable(onClick = onTitleClick) else Modifier)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(title, color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.SemiBold,
+                    if (titleContent != null) titleContent()
+                    else Text(title, color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.SemiBold,
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
                     titleBadge?.invoke()
                 }
@@ -117,6 +130,110 @@ fun TgTopBar(
                 else if (subtitle != null) Text(subtitle, color = Color.White.copy(alpha = 0.7f), fontSize = 13.sp, maxLines = 1)
             }
             actions()
+        }
+    }
+}
+
+/**
+ * Иллюзорная анимация появления заголовка: буквы материализуются из лёгкого размытия
+ * с нарастающим масштабом и всплытием, вразбивку по буквам, а затем по всему слову
+ * проходит мягкий световой блик — ощущение «проявляющегося из воздуха» текста.
+ * Используется на главном экране чатов для заголовка "Иллюзия".
+ */
+@Composable
+fun IllusionAppear(text: String, modifier: Modifier = Modifier) {
+    val iceColor = Color(0xFFEAF2FF)
+    val accentColor = Color(0xFF6FB7FF)
+    val letters = remember(text) { text.toList() }
+    val letterProgress = remember(text) { letters.map { Animatable(0f) } }
+    val shimmer = remember(text) { Animatable(-0.6f) }
+    val scatter = remember(text) {
+        letters.mapIndexed { i, _ ->
+            val rnd = kotlin.random.Random(text.hashCode() * 31 + i)
+            val angle = rnd.nextFloat() * 2f * Math.PI.toFloat()
+            val radius = 22f + rnd.nextFloat() * 26f
+            Offset(cos(angle) * radius, sin(angle) * radius)
+        }
+    }
+
+    LaunchedEffect(text) {
+        letterProgress.forEachIndexed { i, anim ->
+            launch {
+                delay(i * 70L)
+                anim.animateTo(1f, tween(620, easing = FastOutSlowInEasing))
+            }
+        }
+        delay(letters.size * 70L + 320L)
+        shimmer.animateTo(1.6f, tween(900, easing = LinearEasing))
+    }
+
+    Box(modifier) {
+        Row {
+            letters.forEachIndexed { i, c ->
+                val p = letterProgress.getOrNull(i)?.value ?: 1f
+                val off = scatter.getOrNull(i) ?: Offset.Zero
+                Box {
+                    // Основная буква — «собирается» из дымки к своему месту, без поворота.
+                    Text(
+                        text = c.toString(),
+                        color = iceColor,
+                        fontSize = 19.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.graphicsLayer {
+                            alpha = p
+                            scaleX = 0.7f + 0.3f * p
+                            scaleY = 0.7f + 0.3f * p
+                            translationX = off.x * (1f - p)
+                            translationY = off.y * (1f - p)
+                            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+                                val blur = (1f - p) * 10f + 0.0001f
+                                renderEffect = android.graphics.RenderEffect
+                                    .createBlurEffect(blur, blur, android.graphics.Shader.TileMode.CLAMP)
+                                    .asComposeRenderEffect()
+                            }
+                        }
+                    )
+                    // Частицы-«эхо» акцентного цвета, растворяющиеся по пути к букве — ощущение собирающейся дымки.
+                    if (p < 1f) {
+                        Text(
+                            text = c.toString(),
+                            color = accentColor,
+                            fontSize = 19.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.graphicsLayer {
+                                alpha = (1f - p) * 0.3f
+                                scaleX = 0.5f + 0.2f * p
+                                scaleY = 0.5f + 0.2f * p
+                                translationX = off.x * (1f - p) * 1.7f
+                                translationY = off.y * (1f - p) * 1.7f
+                                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+                                    val blur2 = (1f - p) * 14f + 0.0001f
+                                    renderEffect = android.graphics.RenderEffect
+                                        .createBlurEffect(blur2, blur2, android.graphics.Shader.TileMode.CLAMP)
+                                        .asComposeRenderEffect()
+                                }
+                            }
+                        )
+                    }
+                }
+            }
+        }
+        if (shimmer.value > -0.6f) {
+            Box(
+                Modifier
+                    .matchParentSize()
+                    .drawWithContent {
+                        val sweepX = size.width * shimmer.value
+                        drawRect(
+                            brush = Brush.linearGradient(
+                                colors = listOf(Color.Transparent, accentColor.copy(alpha = 0.65f), Color.Transparent),
+                                start = Offset(sweepX - 36f, 0f),
+                                end = Offset(sweepX + 36f, size.height)
+                            ),
+                            blendMode = BlendMode.Plus
+                        )
+                    }
+            )
         }
     }
 }

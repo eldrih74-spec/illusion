@@ -99,6 +99,7 @@ fun ChatListScreen(nav: Nav) {
         Column(Modifier.fillMaxSize()) {
             TgTopBar(
                 title = s["app_name"],
+                titleContent = if (!searching) ({ IllusionAppear(s["app_name"]) }) else null,
                 actions = {
                     IconButton(onClick = { searching = !searching; if (!searching) query = "" }) {
                         Icon(if (searching) Ic.Close else Ic.Search, null, tint = Color.White)
