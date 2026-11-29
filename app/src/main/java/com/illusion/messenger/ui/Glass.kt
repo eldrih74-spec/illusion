@@ -1,11 +1,13 @@
 package com.illusion.messenger.ui
 
 import android.os.Build
-import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -31,6 +33,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -45,6 +48,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asComposeRenderEffect
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.drawscope.translate
@@ -62,6 +67,8 @@ import androidx.compose.ui.unit.sp
 import com.illusion.messenger.i18n.LocalStrings
 import com.illusion.messenger.ui.icons.Ic
 import com.illusion.messenger.theme.LocalAppTheme
+import kotlin.math.PI
+import kotlin.math.sin
 
 /*
  * «Жидкое стекло» как в Telegram 2026: полупрозрачные панели, под которыми размыто то, что лежит ниже.
@@ -175,8 +182,12 @@ fun GlassBottomBar(state: GlassState, current: Tab, unread: Int, modifier: Modif
             verticalAlignment = Alignment.CenterVertically) {
             Tab.entries.forEach { tab ->
                 val sel = tab == current
-                val bg by animateColorAsState(if (sel) accent.copy(alpha = if (t.dark) 0.26f else 0.14f) else Color.Transparent, label = "tabbg")
-                val fg by animateColorAsState(if (sel) accent else Color(t.secondary), label = "tabfg")
+                val prog = remember(tab) { Animatable(if (sel) 1f else 0f) }
+                LaunchedEffect(sel) { prog.animateTo(if (sel) 1f else 0f, tween(420, easing = FastOutSlowInEasing)) }
+                val p = prog.value
+                val haze = sin(p * PI.toFloat()).coerceIn(0f, 1f)
+                val fg = lerp(Color(t.secondary), accent, p)
+                val bg = accent.copy(alpha = p * if (t.dark) 0.26f else 0.14f)
                 val scale by animateFloatAsState(if (sel) 1.06f else 1f, spring(dampingRatio = Spring.DampingRatioMediumBouncy), label = "tabsc")
                 Box(
                     Modifier.width(64.dp).fillMaxHeight().clip(pill).background(bg)
@@ -186,7 +197,19 @@ fun GlassBottomBar(state: GlassState, current: Tab, unread: Int, modifier: Modif
                     Column(horizontalAlignment = Alignment.CenterHorizontally,
                         modifier = Modifier.graphicsLayer { scaleX = scale; scaleY = scale }) {
                         Box {
-                            Icon(Ic.get(tab.icon, emphasized = sel), null, tint = fg, modifier = Modifier.size(22.dp))
+                            Icon(Ic.get(tab.icon, emphasized = sel), null, tint = fg, modifier = Modifier
+                                .size(22.dp)
+                                .graphicsLayer {
+                                    alpha = 1f - haze * 0.35f
+                                    scaleX = 1f - haze * 0.14f
+                                    scaleY = 1f - haze * 0.14f
+                                    if (haze > 0f && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                                        val b = haze * 7f + 0.0001f
+                                        renderEffect = android.graphics.RenderEffect
+                                            .createBlurEffect(b, b, android.graphics.Shader.TileMode.CLAMP)
+                                            .asComposeRenderEffect()
+                                    }
+                                })
                             if (tab == Tab.CHATS && unread > 0) Box(
                                 Modifier.align(Alignment.TopEnd).offset(x = 9.dp, y = (-4).dp).clip(CircleShape)
                                     .background(Color(0xFFE53935)).padding(horizontal = 4.dp)
