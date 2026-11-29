@@ -5,10 +5,15 @@ import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.border
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Slider
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.Surface
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import com.illusion.messenger.backup.Backup
@@ -107,16 +112,26 @@ fun SettingsScreen(nav: Nav) {
                 }
             }
 
-            SectionHeader(s["settings"])
-            CategoryRow(Ic.Wifi, s["network"],
-                app.node.myAddresses().joinToString(", ") { "$it:${P2PNode.PORT}" }.ifEmpty { s["no_network"] }) { nav.go(Screen.SettingsNetwork) }
-            CategoryRow(Ic.Palette, s["appearance"], app.themes.current.name + " · " + app.langs.current.name) { nav.go(Screen.SettingsAppearance) }
-            CategoryRow(Ic.EmojiEmotions, s["emoji_stickers"],
-                s["my_emoji"] + ": " + store.emojis.size + " · " + s["stickers"] + ": " + store.packs.size) { nav.go(Screen.SettingsContent) }
-            CategoryRow(Ic.Notifications, s["notifications_bg"], if (IllusionService.enabled(ctx)) s["pin_on"] else s["pin_off"]) { nav.go(Screen.SettingsNotifications) }
-            CategoryRow(Ic.Lock, s["privacy"], if (app.lock.enabled) s["pin_on"] else s["pin_off"]) { nav.go(Screen.SettingsPrivacy) }
-            CategoryRow(Ic.Folder, s["chat_folders"], if (store.foldersEnabled) s["pin_on"] else s["pin_off"]) { showFolders = true }
-            CategoryRow(Ic.Info, s["about"], BuildConfig.VERSION_NAME) { nav.go(Screen.SettingsAbout) }
+            Spacer(Modifier.height(12.dp))
+            SettingsCard {
+                CategoryRow(Ic.Wifi, s["network"],
+                    app.node.myAddresses().joinToString(", ") { "$it:${P2PNode.PORT}" }.ifEmpty { s["no_network"] }) { nav.go(Screen.SettingsNetwork) }
+                SettingsCardDivider()
+                CategoryRow(Ic.Palette, s["appearance"], app.themes.current.name + " · " + app.langs.current.name) { nav.go(Screen.SettingsAppearance) }
+                SettingsCardDivider()
+                CategoryRow(Ic.EmojiEmotions, s["emoji_stickers"],
+                    s["my_emoji"] + ": " + store.emojis.size + " · " + s["stickers"] + ": " + store.packs.size) { nav.go(Screen.SettingsContent) }
+            }
+            Spacer(Modifier.height(12.dp))
+            SettingsCard {
+                CategoryRow(Ic.Notifications, s["notifications_bg"], if (IllusionService.enabled(ctx)) s["pin_on"] else s["pin_off"]) { nav.go(Screen.SettingsNotifications) }
+                SettingsCardDivider()
+                CategoryRow(Ic.Lock, s["privacy"], if (app.lock.enabled) s["pin_on"] else s["pin_off"]) { nav.go(Screen.SettingsPrivacy) }
+                SettingsCardDivider()
+                CategoryRow(Ic.Folder, s["chat_folders"], if (store.foldersEnabled) s["pin_on"] else s["pin_off"]) { showFolders = true }
+                SettingsCardDivider()
+                CategoryRow(Ic.Info, s["about"], BuildConfig.VERSION_NAME) { nav.go(Screen.SettingsAbout) }
+            }
             Spacer(Modifier.height(24.dp + LocalBottomInset.current))
         }
     }
@@ -210,6 +225,93 @@ fun SettingsNotificationsScreen(nav: Nav) {
 
 // ============================== Оформление ==============================
 @Composable
+/** Карточка-контейнер для группировки пунктов настроек. */
+@Composable
+fun SettingsCard(content: @Composable () -> Unit) {
+    val t = LocalAppTheme.current
+    Surface(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp),
+        shape = RoundedCornerShape(18.dp),
+        color = Color(t.bubbleIn).copy(alpha = if (t.dark) 0.55f else 0.72f),
+        border = BorderStroke(0.5.dp, Color(t.text).copy(alpha = 0.06f))
+    ) {
+        Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+            content()
+        }
+    }
+}
+
+@Composable
+fun SettingsCardDivider() {
+    val t = LocalAppTheme.current
+    HorizontalDivider(
+        modifier = Modifier.padding(start = 54.dp, end = 14.dp),
+        thickness = 0.5.dp,
+        color = Color(t.text).copy(alpha = 0.08f)
+    )
+}
+
+/** Живое мини-превью чата для экрана «Оформление». */
+@Composable
+private fun ChatPreviewCard() {
+    val app = IllusionApp.instance
+    val t = LocalAppTheme.current
+    val s = LocalStrings.current
+    val wp = app.themes.wallpaper
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp, vertical = 10.dp)
+            .clip(RoundedCornerShape(18.dp))
+            .background(Color(t.chatBg))
+            .border(0.5.dp, Color(t.text).copy(alpha = 0.08f), RoundedCornerShape(18.dp))
+    ) {
+        if (wp != null) {
+            Image(
+                bitmap = wp,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.matchParentSize()
+            )
+            if (app.themes.wallpaperDim > 0f) {
+                Box(Modifier.matchParentSize().background(Color.Black.copy(alpha = app.themes.wallpaperDim)))
+            }
+        }
+        Column(
+            Modifier.fillMaxWidth().padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Surface(
+                shape = RoundedCornerShape(16.dp, 16.dp, 16.dp, 4.dp),
+                color = Color(t.bubbleIn),
+                shadowElevation = 0.5.dp
+            ) {
+                Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                    Text(s["preview_hi"], color = Color(t.text), fontSize = 14.sp)
+                    Text("12:34", color = Color(t.secondary), fontSize = 10.sp, modifier = Modifier.align(Alignment.End))
+                }
+            }
+            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
+                Surface(
+                    shape = RoundedCornerShape(16.dp, 16.dp, 4.dp, 16.dp),
+                    color = Color(t.bubbleOut),
+                    shadowElevation = 0.5.dp
+                ) {
+                    Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                        Text(s["preview_reply"], color = Color(t.text), fontSize = 14.sp)
+                        Text(
+                            "12:35 " + app.themes.checkIcon + app.themes.checkIcon,
+                            color = Color(t.accent),
+                            fontSize = 10.sp,
+                            modifier = Modifier.align(Alignment.End)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
 fun SettingsAppearanceScreen(nav: Nav) {
     val app = IllusionApp.instance
     val s = LocalStrings.current
@@ -225,26 +327,44 @@ fun SettingsAppearanceScreen(nav: Nav) {
     Column(Modifier.fillMaxSize()) {
         TgTopBar(s["appearance"], onBack = { nav.back() })
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-            SettingsItem(Ic.Palette, s["themes"], app.themes.current.name) { nav.go(Screen.Themes) }
-            SettingsItem(Ic.Language, s["languages"], app.langs.current.name) { nav.go(Screen.Languages) }
-            IconStyleItem()
-            TitleIdleAnimItem()
-            SwitchItem(Ic.EmojiEmotions, s["noto_emoji"], s["noto_emoji_hint"], NotoEmoji.volumetric) { NotoEmoji.volumetric = it }
-            if (NotoEmoji.volumetric) SwitchItem(Ic.Palette, s["own_emoji"], s["own_emoji_hint"], NotoEmoji.own) { NotoEmoji.own = it }
-            if (NotoEmoji.volumetric) SwitchItem(Ic.Movie, s["noto_anim"], s["noto_anim_hint"], NotoEmoji.animated) { NotoEmoji.animated = it }
-            SwitchItem(Ic.Movie, s["anim_avatars"], s["anim_avatars_hint"], Avatars.animate) { Avatars.animate = it }
-            SettingsItem(Ic.Wallpaper, s["wallpaper"], if (app.themes.wallpaper != null) "✓" else null) {
-                wpLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+            ChatPreviewCard()
+            SettingsCard {
+                SettingsItem(Ic.Palette, s["themes"], app.themes.current.name) { nav.go(Screen.Themes) }
+                SettingsCardDivider()
+                SettingsItem(Ic.Language, s["languages"], app.langs.current.name) { nav.go(Screen.Languages) }
+                SettingsCardDivider()
+                IconStyleItem()
+                SettingsCardDivider()
+                TitleIdleAnimItem()
             }
-            if (app.themes.wallpaper != null) {
-                Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(s["dim"], color = Color(t.text))
-                    Spacer(Modifier.width(12.dp))
-                    Slider(value = app.themes.wallpaperDim, onValueChange = { app.themes.setDim(it) },
-                        valueRange = 0f..0.8f, modifier = Modifier.weight(1f))
+            Spacer(Modifier.height(12.dp))
+            SettingsCard {
+                SwitchItem(Ic.EmojiEmotions, s["noto_emoji"], s["noto_emoji_hint"], NotoEmoji.volumetric) { NotoEmoji.volumetric = it }
+                if (NotoEmoji.volumetric) {
+                    SettingsCardDivider()
+                    SwitchItem(Ic.Palette, s["own_emoji"], s["own_emoji_hint"], NotoEmoji.own) { NotoEmoji.own = it }
+                    SettingsCardDivider()
+                    SwitchItem(Ic.Movie, s["noto_anim"], s["noto_anim_hint"], NotoEmoji.animated) { NotoEmoji.animated = it }
                 }
-                TextButton(onClick = { app.themes.removeWallpaper() }, modifier = Modifier.padding(start = 8.dp)) {
-                    Text(s["remove_wallpaper"], color = Color(0xFFE53935))
+                SettingsCardDivider()
+                SwitchItem(Ic.Movie, s["anim_avatars"], s["anim_avatars_hint"], Avatars.animate) { Avatars.animate = it }
+            }
+            Spacer(Modifier.height(12.dp))
+            SettingsCard {
+                SettingsItem(Ic.Wallpaper, s["wallpaper"], if (app.themes.wallpaper != null) "✓" else null) {
+                    wpLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                }
+                if (app.themes.wallpaper != null) {
+                    SettingsCardDivider()
+                    Row(Modifier.padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(s["dim"], color = Color(t.text))
+                        Spacer(Modifier.width(12.dp))
+                        Slider(value = app.themes.wallpaperDim, onValueChange = { app.themes.setDim(it) },
+                            valueRange = 0f..0.8f, modifier = Modifier.weight(1f))
+                    }
+                    TextButton(onClick = { app.themes.removeWallpaper() }, modifier = Modifier.padding(start = 8.dp)) {
+                        Text(s["remove_wallpaper"], color = Color(0xFFE53935))
+                    }
                 }
             }
 

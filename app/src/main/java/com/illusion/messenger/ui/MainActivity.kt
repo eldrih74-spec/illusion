@@ -162,7 +162,10 @@ class MainActivity : ComponentActivity() {
             }
             SideEffect {
                 window.statusBarColor = barTheme.primary
-                window.navigationBarColor = theme.background
+                window.navigationBarColor = android.graphics.Color.TRANSPARENT
+                if (Build.VERSION.SDK_INT >= 29) {
+                    window.isNavigationBarContrastEnforced = false
+                }
                 WindowCompat.getInsetsController(window, window.decorView).apply {
                     isAppearanceLightStatusBars = false
                     isAppearanceLightNavigationBars = !theme.dark

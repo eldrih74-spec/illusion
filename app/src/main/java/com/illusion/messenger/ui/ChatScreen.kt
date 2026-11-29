@@ -1,9 +1,19 @@
 package com.illusion.messenger.ui
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.produceState
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.Dp
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.ui.draw.blur
@@ -20,8 +30,20 @@ import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
+import kotlin.math.abs
 import kotlin.math.roundToInt
+import android.content.ContentUris
+import android.graphics.BitmapFactory
+import android.os.Build
+import android.util.Size
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
+import androidx.compose.material3.BottomSheetDefaults
+import androidx.compose.material3.ModalBottomSheet
 import kotlinx.coroutines.CancellationException
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.animateFloat
@@ -30,6 +52,9 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.shadow
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import com.illusion.messenger.ui.icons.Ic
 import android.Manifest
 import android.app.Activity
@@ -268,8 +293,40 @@ private fun ChatScreenBody(nav: Nav, peerId: String) {
             highlightId = id; delay(1400); if (highlightId == id) highlightId = null
         }
     }
-    val msgs = if (searchMode && query.isNotBlank())
-        allMsgs.filter { it.text.contains(query, true) || (it.fileName?.contains(query, true) == true) } else allMsgs
+    val searchMatches = remember(allMsgs, query, searchMode) {
+        if (searchMode && query.isNotBlank()) {
+            allMsgs.asReversed().filter { it.text.contains(query, true) || (it.fileName?.contains(query, true) == true) }
+        } else emptyList()
+    }
+    var matchIdx by remember { mutableIntStateOf(0) }
+    val msgs = allMsgs
+    LaunchedEffect(searchMode, query) {
+        matchIdx = 0
+        if (searchMode && searchMatches.isNotEmpty()) {
+            val id = searchMatches[0].id
+            val idx = allMsgs.asReversed().indexOfFirst { it.id == id }
+            if (idx >= 0) {
+                listState.animateScrollToItem(idx)
+                highlightId = id
+            }
+        } else if (!searchMode) {
+            highlightId = null
+        }
+    }
+    fun jumpMatch(delta: Int) {
+        if (searchMatches.isEmpty()) return
+        matchIdx = ((matchIdx + delta) % searchMatches.size + searchMatches.size) % searchMatches.size
+        val id = searchMatches[matchIdx].id
+        val idx = allMsgs.asReversed().indexOfFirst { it.id == id }
+        if (idx >= 0) {
+            scope.launch {
+                listState.animateScrollToItem(idx)
+                highlightId = id
+                delay(1400)
+                if (highlightId == id) highlightId = null
+            }
+        }
+    }
     val isTyping = (store.typing[peerId] ?: 0L) > now - 5000
 
     DisposableEffect(peerId) {
@@ -442,14 +499,16 @@ private fun ChatScreenBody(nav: Nav, peerId: String) {
         if (need.isEmpty()) launchVideoCamera() else videoPermissions.launch(need.toTypedArray())
     }
 
-    val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        if (uri != null) {
-            val reply = takeReply()
-            scope.launch {
-                val name = withContext(Dispatchers.IO) { Images.compressPhoto(ctx, uri)?.let { store.saveMedia(it, "jpg") } }
-                if (name == null) toast(ctx, s["photo_failed"]) else node.send(peerId, MsgKind.PHOTO, "", name, replyTo = reply)
-            }
+    fun sendPhotoUri(uri: android.net.Uri) {
+        val reply = takeReply()
+        scope.launch {
+            val name = withContext(Dispatchers.IO) { Images.compressPhoto(ctx, uri)?.let { store.saveMedia(it, "jpg") } }
+            if (name == null) toast(ctx, s["photo_failed"]) else node.send(peerId, MsgKind.PHOTO, "", name, replyTo = reply)
         }
+    }
+
+    val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) sendPhotoUri(uri)
     }
     // Файл сначала копируется во временную папку и показывается в предпросмотре; отправляется по кнопке
     var pendingFile by remember { mutableStateOf<Pair<File, String>?>(null) }
@@ -547,10 +606,30 @@ private fun ChatScreenBody(nav: Nav, peerId: String) {
                         Avatar(peerName, peerId, 38.dp)
                     }
                 },
-                actions = {
-                    if (searchMode) IconButton(onClick = { searchMode = false; query = "" }) {
-                        Icon(Ic.Close, null, tint = Color.White)
+                searchActive = searchMode,
+                searchQuery = query,
+                onSearchQueryChange = { query = it },
+                onSearchClose = { searchMode = false; query = ""; highlightId = null },
+                searchPlaceholder = s["search_in_chat"],
+                searchTrailing = {
+                    if (query.isNotBlank()) {
+                        Text(
+                            text = if (searchMatches.isEmpty()) "0/0" else "${matchIdx + 1}/${searchMatches.size}",
+                            color = Color.White.copy(alpha = 0.85f),
+                            fontSize = 13.sp,
+                            modifier = Modifier.padding(horizontal = 6.dp)
+                        )
+                        IconButton(onClick = { jumpMatch(1) }, enabled = searchMatches.isNotEmpty()) {
+                            Icon(Icons.Filled.KeyboardArrowUp, null, tint = Color.White.copy(alpha = if (searchMatches.isNotEmpty()) 1f else 0.4f))
+                        }
+                        IconButton(onClick = { jumpMatch(-1) }, enabled = searchMatches.isNotEmpty()) {
+                            Icon(Icons.Filled.KeyboardArrowDown, null, tint = Color.White.copy(alpha = if (searchMatches.isNotEmpty()) 1f else 0.4f))
+                        }
+                    } else {
+                        Spacer(Modifier.width(8.dp))
                     }
+                },
+                actions = {
                     if (keyWarning != null) IconButton(onClick = { showInfo = true }) {
                         Icon(Ic.Warning, null, tint = Color(0xFFFFC107))
                     }
@@ -585,10 +664,6 @@ private fun ChatScreenBody(nav: Nav, peerId: String) {
                     }
                 }
             )
-            if (searchMode) OutlinedTextField(
-                query, { query = it }, singleLine = true, placeholder = { Text(s["search_in_chat"]) },
-                modifier = Modifier.fillMaxWidth().background(Color(t.background)).padding(8.dp)
-            )
             if (pinned.isNotEmpty() && !searchMode) {
                 val shown = pinIndex.coerceIn(0, pinned.lastIndex)
                 PinnedBar(pinned, shown, preview = { node.preview(it, s) },
@@ -609,36 +684,84 @@ private fun ChatScreenBody(nav: Nav, peerId: String) {
                 }
             }
 
-            LazyColumn(
-                Modifier.weight(1f).fillMaxWidth(),
-                state = listState,
-                reverseLayout = true,
-                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
-            ) {
-                items(msgs.asReversed(), key = { it.id }) { m ->
-                    val isSel = m.id in selected
-                    val hl by animateFloatAsState(if (highlightId == m.id) 1f else 0f, tween(450), label = "hl")
-                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
-                        .background(if (isSel) Color(t.accent).copy(alpha = 0.16f) else Color(t.accent).copy(alpha = 0.22f * hl)),
-                        verticalAlignment = Alignment.CenterVertically) {
-                        SelectCheck(visible = selecting, checked = isSel)
-                        Box(Modifier.weight(1f)) {
-                            // У фото, файлов и видео-кружков одно касание уже занято просмотром/проигрыванием — долгое нажатие
-                            // у них открывает стеклянное меню (там и реакции, и «Выбрать»). У остальных типов короткое
-                            // нажатие само открывает меню, поэтому долгое нажатие там удобнее оставить быстрым выбором.
-                            val quickSelect = m.kind !in setOf(MsgKind.PHOTO, MsgKind.FILE, MsgKind.VIDEO)
-                            SwipeToReply(enabled = !selecting && m.kind != MsgKind.CALL && group?.left != true,
-                                onReply = { replyTo = m; editing = null; if (!panel) keyboard?.show() }) {
-                                MessageBubble(m, nameOf, showSender = isGroup,
-                                    onMenu = { row, bubble -> menuRow = row; menuBubble = bubble; menuFor = m },
-                                    onOpenPhoto = { viewer = it },
-                                    onLongPress = if (quickSelect) ({ haptic.performHapticFeedback(HapticFeedbackType.LongPress); if (!isSel) selected.add(m.id) }) else null)
-                            }
-                            // В режиме выделения любое нажатие по строке — отметить / снять отметку
-                            if (selecting) Box(Modifier.matchParentSize().pointerInput(m.id) {
-                                detectTapGestures(onTap = { if (m.id in selected) selected.remove(m.id) else selected.add(m.id) })
-                            })
+            val rev = remember(msgs) { msgs.asReversed() }
+            val floatingDate by remember(rev, s) {
+                derivedStateOf {
+                    val topIdx = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: return@derivedStateOf null
+                    val ts = rev.getOrNull(topIdx)?.ts ?: return@derivedStateOf null
+                    val nowCal = Calendar.getInstance()
+                    val msgCal = Calendar.getInstance().apply { timeInMillis = ts }
+                    val yestCal = Calendar.getInstance().apply { add(Calendar.DAY_OF_YEAR, -1) }
+                    when {
+                        nowCal.get(Calendar.YEAR) == msgCal.get(Calendar.YEAR) &&
+                            nowCal.get(Calendar.DAY_OF_YEAR) == msgCal.get(Calendar.DAY_OF_YEAR) -> s["today"]
+                        yestCal.get(Calendar.YEAR) == msgCal.get(Calendar.YEAR) &&
+                            yestCal.get(Calendar.DAY_OF_YEAR) == msgCal.get(Calendar.DAY_OF_YEAR) -> s["yesterday"]
+                        else -> SimpleDateFormat("d MMMM", Locale.getDefault()).format(Date(ts))
+                    }
+                }
+            }
+
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                LazyColumn(
+                    Modifier.fillMaxSize(),
+                    state = listState,
+                    reverseLayout = true,
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
+                ) {
+                    itemsIndexed(rev, key = { _, m -> m.id }) { idx, m ->
+                        val isSel = m.id in selected
+                        val hl by animateFloatAsState(if (highlightId == m.id) 1f else 0f, tween(450), label = "hl")
+                        val older = rev.getOrNull(idx + 1)
+                        val newer = rev.getOrNull(idx - 1)
+                        val sameSender: (ChatMessage?) -> Boolean = { other ->
+                            other != null &&
+                                m.kind != MsgKind.CALL && other.kind != MsgKind.CALL &&
+                                m.outgoing == other.outgoing &&
+                                (m.outgoing || m.sender == other.sender) &&
+                                abs(m.ts - other.ts) <= 120_000L
                         }
+                        val groupedAbove = sameSender(older)
+                        val groupedBelow = sameSender(newer)
+                        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+                            .background(if (isSel) Color(t.accent).copy(alpha = 0.16f) else Color(t.accent).copy(alpha = 0.22f * hl)),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            SelectCheck(visible = selecting, checked = isSel)
+                            Box(Modifier.weight(1f)) {
+                                // У фото, файлов и видео-кружков одно касание уже занято просмотром/проигрыванием — долгое нажатие
+                                // у них открывает стеклянное меню (там и реакции, и «Выбрать»). У остальных типов короткое
+                                // нажатие само открывает меню, поэтому долгое нажатие там удобнее оставить быстрым выбором.
+                                val quickSelect = m.kind !in setOf(MsgKind.PHOTO, MsgKind.FILE, MsgKind.VIDEO)
+                                SwipeToReply(enabled = !selecting && m.kind != MsgKind.CALL && group?.left != true,
+                                    onReply = { replyTo = m; editing = null; if (!panel) keyboard?.show() }) {
+                                    MessageBubble(m, nameOf, showSender = isGroup,
+                                        groupedAbove = groupedAbove, groupedBelow = groupedBelow,
+                                        onMenu = { row, bubble -> menuRow = row; menuBubble = bubble; menuFor = m },
+                                        onOpenPhoto = { viewer = it },
+                                        onLongPress = if (quickSelect) ({ haptic.performHapticFeedback(HapticFeedbackType.LongPress); if (!isSel) selected.add(m.id) }) else null)
+                                }
+                                // В режиме выделения любое нажатие по строке — отметить / снять отметку
+                                if (selecting) Box(Modifier.matchParentSize().pointerInput(m.id) {
+                                    detectTapGestures(onTap = { if (m.id in selected) selected.remove(m.id) else selected.add(m.id) })
+                                })
+                            }
+                        }
+                    }
+                }
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = listState.isScrollInProgress && floatingDate != null,
+                    enter = fadeIn(),
+                    exit = fadeOut(),
+                    modifier = Modifier.align(Alignment.TopCenter).padding(top = 8.dp)
+                ) {
+                    Surface(shape = CircleShape, color = Color.Black.copy(alpha = 0.45f)) {
+                        Text(
+                            floatingDate.orEmpty(),
+                            color = Color.White,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                        )
                     }
                 }
             }
@@ -673,8 +796,11 @@ private fun ChatScreenBody(nav: Nav, peerId: String) {
                     Text(s["group_left"], color = Color(t.secondary), modifier = Modifier.fillMaxWidth().padding(16.dp))
                 }
             } else {
-                Surface(color = Color(t.background), shape = RoundedCornerShape(26.dp), shadowElevation = 3.dp,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) {
+                GlassSurface(
+                    state = null,
+                    shape = RoundedCornerShape(26.dp),
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
+                ) {
                     Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(horizontal = 2.dp), verticalAlignment = Alignment.CenterVertically) {
                         Box(Modifier.weight(1f)) {
                             if (recording) {
@@ -718,19 +844,7 @@ private fun ChatScreenBody(nav: Nav, peerId: String) {
                                     )
                                 )
                                 if (text.text.isBlank() && editing == null) {
-                                    Box {
-                                        IconButton(onClick = { attachMenu = true }) { Icon(Ic.AttachFile, s["attach"], tint = Color(t.secondary)) }
-                                        DropdownMenu(expanded = attachMenu, onDismissRequest = { attachMenu = false }) {
-                                            DropdownMenuItem(text = { Text(s["photo"]) }, leadingIcon = { Icon(Ic.Photo, null) }, onClick = {
-                                                attachMenu = false
-                                                photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                                            })
-                                            DropdownMenuItem(text = { Text(s["file"]) }, leadingIcon = { Icon(Ic.InsertDriveFile, null) }, onClick = {
-                                                attachMenu = false
-                                                filePicker.launch("*/*")
-                                            })
-                                        }
-                                    }
+                                    IconButton(onClick = { attachMenu = true }) { Icon(Ic.AttachFile, s["attach"], tint = Color(t.secondary)) }
                                     IconButton(onClick = { recordVideo() }) { Icon(Ic.Videocam, null, tint = Color(t.secondary)) }
                                 }
                             }
@@ -948,6 +1062,116 @@ private fun ChatScreenBody(nav: Nav, peerId: String) {
         selected.clear()
     }
 
+    if (attachMenu) {
+        var recentPhotos by remember { mutableStateOf<List<android.net.Uri>>(emptyList()) }
+        LaunchedEffect(Unit) {
+            recentPhotos = withContext(Dispatchers.IO) {
+                runCatching {
+                    val out = mutableListOf<android.net.Uri>()
+                    val proj = arrayOf(MediaStore.Images.Media._ID)
+                    ctx.contentResolver.query(
+                        MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                        proj, null, null,
+                        "${MediaStore.Images.Media.DATE_ADDED} DESC"
+                    )?.use { c ->
+                        val col = c.getColumnIndexOrThrow(MediaStore.Images.Media._ID)
+                        while (c.moveToNext() && out.size < 15) {
+                            out += ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, c.getLong(col))
+                        }
+                    }
+                    out
+                }.getOrDefault(emptyList())
+            }
+        }
+        ModalBottomSheet(
+            onDismissRequest = { attachMenu = false },
+            shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+            containerColor = Color(t.background),
+            dragHandle = { BottomSheetDefaults.DragHandle() }
+        ) {
+            Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(bottom = 16.dp)) {
+                if (recentPhotos.isNotEmpty()) {
+                    Text(
+                        s["gallery"],
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 14.sp,
+                        color = Color(t.secondary),
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+                    )
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        items(recentPhotos, key = { it.toString() }) { uri ->
+                            val thumb by produceState<ImageBitmap?>(null, uri) {
+                                value = withContext(Dispatchers.IO) {
+                                    runCatching {
+                                        if (Build.VERSION.SDK_INT >= 29) {
+                                            ctx.contentResolver.loadThumbnail(uri, Size(240, 240), null).asImageBitmap()
+                                        } else {
+                                            ctx.contentResolver.openInputStream(uri)?.use { stream ->
+                                                val opts = BitmapFactory.Options().apply { inSampleSize = 4 }
+                                                BitmapFactory.decodeStream(stream, null, opts)?.asImageBitmap()
+                                            }
+                                        }
+                                    }.getOrNull()
+                                }
+                            }
+                            Box(
+                                Modifier.size(80.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(Color(t.bubbleIn))
+                                    .clickable { attachMenu = false; sendPhotoUri(uri) },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                val img = thumb
+                                if (img != null) {
+                                    Image(img, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                                } else {
+                                    Icon(Ic.Image, null, tint = Color(t.secondary))
+                                }
+                            }
+                        }
+                    }
+                }
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.SpaceEvenly
+                ) {
+                    listOf(
+                        Triple(Ic.Photo, s["photo"], Color(t.accent)) to {
+                            attachMenu = false
+                            photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                        },
+                        Triple(Ic.InsertDriveFile, s["file"], Color(0xFF5C6BC0)) to {
+                            attachMenu = false
+                            filePicker.launch("*/*")
+                        },
+                        Triple(Ic.Videocam, s["camera"], Color(0xFFEF5350)) to {
+                            attachMenu = false
+                            recordVideo()
+                        }
+                    ).forEach { (meta, action) ->
+                        val (icon, label, color) = meta
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier.clip(RoundedCornerShape(14.dp)).clickable(onClick = action).padding(10.dp)
+                        ) {
+                            Box(
+                                Modifier.size(52.dp).clip(CircleShape).background(color.copy(alpha = 0.16f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(icon, null, tint = color, modifier = Modifier.size(26.dp))
+                            }
+                            Spacer(Modifier.height(6.dp))
+                            Text(label, fontSize = 13.sp, color = Color(t.text), fontWeight = FontWeight.Medium)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     if (showTimer) {
         AlertDialog(
             onDismissRequest = { showTimer = false },
@@ -1006,12 +1230,16 @@ private fun Reactions(m: ChatMessage) {
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun MessageBubble(m: ChatMessage, nameOf: (ChatMessage) -> String, showSender: Boolean,
+                  groupedAbove: Boolean = false, groupedBelow: Boolean = false,
                   onMenu: (row: Rect, bubble: Rect) -> Unit, onOpenPhoto: (File) -> Unit, onLongPress: (() -> Unit)? = null) {
     val t = LocalAppTheme.current
     val ctx = LocalContext.current
     val store = IllusionApp.instance.store
     val align = if (m.outgoing) Alignment.End else Alignment.Start
-    val shape = if (m.outgoing) RoundedCornerShape(16.dp, 16.dp, 4.dp, 16.dp) else RoundedCornerShape(16.dp, 16.dp, 16.dp, 4.dp)
+    val topCorner = if (groupedAbove) 6.dp else 18.dp
+    val tailCorner = if (groupedBelow) 6.dp else 4.dp
+    val shape = if (m.outgoing) RoundedCornerShape(18.dp, topCorner, tailCorner, 18.dp)
+    else RoundedCornerShape(topCorner, 18.dp, 18.dp, tailCorner)
     val bubbleColor = Color(if (m.outgoing) t.bubbleOut else t.bubbleIn)
     val file = m.file?.let { store.media(it) }
     var showFile by remember(m.id) { mutableStateOf(false) }
@@ -1045,7 +1273,7 @@ fun MessageBubble(m: ChatMessage, nameOf: (ChatMessage) -> String, showSender: B
     }
     val senderLabel: @Composable () -> Unit = {
         Column {
-            if (showSender && !m.outgoing) Text(nameOf(m), color = avatarColor(m.sender ?: ""), fontWeight = FontWeight.SemiBold,
+            if (showSender && !m.outgoing && !groupedAbove) Text(nameOf(m), color = avatarColor(m.sender ?: ""), fontWeight = FontWeight.SemiBold,
                 fontSize = 13.sp, maxLines = 1)
             m.fwdFrom?.let { from ->
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 2.dp)) {
@@ -1062,7 +1290,12 @@ fun MessageBubble(m: ChatMessage, nameOf: (ChatMessage) -> String, showSender: B
         NotoEmoji.bigEmojiTokens(m.text, store.emojis.map { it.code }.toSet())
     } else null
 
-    Column(Modifier.fillMaxWidth().onGloballyPositioned { rowRect = it.boundsInRoot() }.padding(vertical = 2.dp), horizontalAlignment = align) {
+    Column(
+        Modifier.fillMaxWidth()
+            .onGloballyPositioned { rowRect = it.boundsInRoot() }
+            .padding(top = if (groupedAbove) 1.dp else 3.dp, bottom = if (groupedBelow) 1.dp else 3.dp),
+        horizontalAlignment = align
+    ) {
         if (bigEmoji != null) Column(mod, horizontalAlignment = align) {
             senderLabel()
             m.replyTo?.let { ReplyQuote(it, nameOf) }

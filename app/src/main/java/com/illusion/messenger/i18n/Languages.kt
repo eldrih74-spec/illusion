@@ -481,6 +481,17 @@ object BaseStrings {
         "update_banner_text" to "Вышла версия %s — обновите приложение, чтобы получить новые функции и исправления.",
         "update_now" to "Обновить",
         "not_now" to "Не сейчас",
+        "preview_hi" to "Привет! Как выглядит новая тема?",
+        "preview_reply" to "Очень чисто и плавно ✨",
+        "today" to "Сегодня",
+        "yesterday" to "Вчера",
+        "gallery" to "Галерея",
+        "no_contacts" to "Контактов пока нет",
+        "speaker" to "Динамик",
+        "mute_mic" to "Микрофон",
+        "camera" to "Камера",
+        "end_call" to "Завершить",
+        "flip_camera" to "Поворот",
     )
     val en: Map<String, String> = linkedMapOf(
         "relay" to "Help deliver group messages",
@@ -953,6 +964,17 @@ object BaseStrings {
         "update_banner_text" to "Version %s is out — update to get the latest features and fixes.",
         "update_now" to "Update",
         "not_now" to "Not now",
+        "preview_hi" to "Hey! How does the new theme look?",
+        "preview_reply" to "Super clean and smooth ✨",
+        "today" to "Today",
+        "yesterday" to "Yesterday",
+        "gallery" to "Gallery",
+        "no_contacts" to "No contacts yet",
+        "speaker" to "Speaker",
+        "mute_mic" to "Mic",
+        "camera" to "Camera",
+        "end_call" to "End",
+        "flip_camera" to "Flip",
     )
 }
 

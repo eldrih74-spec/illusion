@@ -21,17 +21,24 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SwipeToDismissBox
+import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.Switch
+import androidx.compose.material3.rememberSwipeToDismissBoxState
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -74,12 +81,13 @@ fun previewOf(m: ChatMessage?, s: Strings): String {
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
+@OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun ChatListScreen(nav: Nav) {
     val store = IllusionApp.instance.store
     val s = LocalStrings.current
     val t = LocalAppTheme.current
+    val ctx = LocalContext.current
     var searching by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
     var toDelete by remember { mutableStateOf<ChatItem?>(null) }
@@ -112,7 +120,7 @@ fun ChatListScreen(nav: Nav) {
             Box {
                 TgTopBar(
                     title = s["app_name"],
-                    titleContent = if (!searching) ({
+                    titleContent = {
                         // modifier = fillMaxWidth(), чтобы световой блик "пробегал" от самого угла шапки
                         // до её правого края, а не только до конца букв самого названия.
                         IllusionAppear(
@@ -120,21 +128,21 @@ fun ChatListScreen(nav: Nav) {
                             modifier = Modifier.fillMaxWidth(),
                             idleAnim = IllusionApp.instance.themes.titleIdleAnim
                         )
-                    }) else null,
+                    },
+                    searchActive = searching,
+                    searchQuery = query,
+                    onSearchQueryChange = { query = it },
+                    onSearchClose = { searching = false; query = "" },
+                    searchPlaceholder = s["search"],
                     actions = {
-                        IconButton(onClick = { searching = !searching; if (!searching) query = "" }) {
-                            Icon(if (searching) Ic.Close else Ic.Search, null, tint = Color.White)
+                        IconButton(onClick = { searching = true }) {
+                            Icon(Ic.Search, null, tint = Color.White)
                         }
                         // Управление папками теперь доступно только из меню настроек (SettingsScreens.kt) —
                         // пункт "Папки чатов" убран отсюда, поэтому отдельное меню (⋮) на главном экране не нужно.
                     }
                 )
             }
-            if (searching) OutlinedTextField(
-                value = query, onValueChange = { query = it }, singleLine = true,
-                placeholder = { Text(s["search"]) },
-                modifier = Modifier.fillMaxWidth().padding(8.dp)
-            )
             // Папки чатов больше не показываются отдельной строкой сверху — доступ и настройка только через
             // меню (⋮) в шапке. Если выбранная папка вдруг стала недействительной (папки выключили/удалили),
             // сбрасываем фильтр, чтобы список чатов не завис пустым.
@@ -143,7 +151,11 @@ fun ChatListScreen(nav: Nav) {
             if (query.isBlank() || s["trash_tab"].contains(query, ignoreCase = true)) {
                 val lastTrash = store.trash.firstOrNull()
                 Row(
-                    Modifier.roundedRow().clickable { nav.go(Screen.Trash) }.padding(horizontal = 8.dp, vertical = 7.dp),
+                    Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(Color(t.accent).copy(alpha = 0.08f))
+                        .clickable { nav.go(Screen.Trash) }
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Box(Modifier.size(54.dp).clip(CircleShape).background(Color(t.accent)), contentAlignment = Alignment.Center) {
@@ -161,47 +173,129 @@ fun ChatListScreen(nav: Nav) {
                     }
                     if (lastTrash != null) Text(formatTime(lastTrash.ts), color = Color(t.secondary), fontSize = 13.sp)
                 }
+                HorizontalDivider(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
+                    thickness = 0.5.dp,
+                    color = Color(t.text).copy(alpha = 0.08f)
+                )
             }
             if (chats.isEmpty() && foundMessages.isEmpty()) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text(if (query.isBlank()) s["no_chats"] else "—", color = Color(t.secondary), textAlign = TextAlign.Center)
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier.padding(32.dp)
+                    ) {
+                        Icon(
+                            Ic.ChatBubbleOutline,
+                            null,
+                            tint = Color(t.accent).copy(alpha = 0.7f),
+                            modifier = Modifier.size(64.dp)
+                        )
+                        Spacer(Modifier.height(12.dp))
+                        Text(
+                            if (query.isBlank()) s["no_chats"] else "—",
+                            color = Color(t.secondary),
+                            fontSize = 15.sp,
+                            textAlign = TextAlign.Center
+                        )
+                        if (query.isBlank()) {
+                            Spacer(Modifier.height(16.dp))
+                            Button(
+                                onClick = { nav.go(Screen.NewChat) },
+                                shape = RoundedCornerShape(14.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = Color(t.accent))
+                            ) {
+                                Icon(Ic.Add, null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(s["new_chat"])
+                            }
+                        }
+                    }
                 }
             } else LazyColumn(Modifier.fillMaxSize()) {
                 items(chats, key = { it.first.id }) { (p, last) ->
                     val unread = store.unread[p.id] ?: 0
                     val isTyping = (store.typing[p.id] ?: 0L) > now - 5000
-                    Row(
-                        Modifier.roundedRow()
-                            .combinedClickable(onClick = { nav.go(Screen.Chat(p.id)) }, onLongClick = { chatActionFor = p })
-                            .padding(horizontal = 8.dp, vertical = 7.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Avatar(p.name, p.id, 54.dp, p.online)
-                        Spacer(Modifier.width(12.dp))
-                        Column(Modifier.weight(1f)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text((if (p.isGroup) "👥 " else "") + p.name + if (p.verified) " ✔" else "", fontWeight = FontWeight.SemiBold, fontSize = 16.sp,
-                                    color = Color(t.text), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                                NameBadge(p.id, 15.dp)
-                                val muted = Notifier.isMuted(p.id) && now > 0
-                                if (muted) Icon(Ic.NotificationsOff, null, tint = Color(t.secondary), modifier = Modifier.padding(end = 4.dp).size(15.dp))
-                                if (p.disappearSec > 0) Text("⏱ ", fontSize = 12.sp)
-                                if (last != null) Text(formatTime(last.ts), color = Color(t.secondary), fontSize = 13.sp)
+                    val muted = Notifier.isMuted(p.id) && now > 0
+                    val dismissState = rememberSwipeToDismissBoxState(
+                        confirmValueChange = { value ->
+                            when (value) {
+                                SwipeToDismissBoxValue.StartToEnd -> {
+                                    if (Notifier.isMuted(p.id)) Notifier.unmute(ctx, p.id)
+                                    else Notifier.mute(ctx, p.id, null)
+                                    now = System.currentTimeMillis()
+                                    false
+                                }
+                                SwipeToDismissBoxValue.EndToStart -> {
+                                    toDelete = p
+                                    false
+                                }
+                                else -> false
                             }
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                if (isTyping) ActivityLine(p.id, p.isGroup, s, Color(t.accent), 15.sp, Modifier.weight(1f))
-                                else Text(
-                                    if (store.keyWarnings.containsKey(p.id)) "⚠️" else previewOf(last, s),
-                                    color = Color(t.secondary), fontSize = 15.sp,
-                                    maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f)
-                                )
-                                if (unread > 0) Box(
-                                    // Чат без звука — серый счётчик, как в Telegram
-                                    Modifier.clip(CircleShape).background(Color(if (Notifier.isMuted(p.id)) t.secondary else t.accent)).padding(horizontal = 7.dp, vertical = 2.dp)
-                                ) { Text("$unread", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold) }
+                        }
+                    )
+                    SwipeToDismissBox(
+                        state = dismissState,
+                        backgroundContent = {
+                            val dir = dismissState.dismissDirection
+                            val bg = when (dir) {
+                                SwipeToDismissBoxValue.StartToEnd -> Color(t.accent)
+                                SwipeToDismissBoxValue.EndToStart -> Color(0xFFE53935)
+                                else -> Color.Transparent
+                            }
+                            val align = if (dir == SwipeToDismissBoxValue.StartToEnd) Alignment.CenterStart else Alignment.CenterEnd
+                            val icon = when (dir) {
+                                SwipeToDismissBoxValue.StartToEnd -> if (muted) Ic.Notifications else Ic.NotificationsOff
+                                SwipeToDismissBoxValue.EndToStart -> Ic.Delete
+                                else -> null
+                            }
+                            Box(
+                                Modifier.fillMaxSize().background(bg).padding(horizontal = 20.dp),
+                                contentAlignment = align
+                            ) {
+                                if (icon != null) Icon(icon, null, tint = Color.White, modifier = Modifier.size(22.dp))
+                            }
+                        }
+                    ) {
+                        Row(
+                            Modifier.fillMaxWidth()
+                                .background(Color(t.background))
+                                .roundedRow()
+                                .combinedClickable(onClick = { nav.go(Screen.Chat(p.id)) }, onLongClick = { chatActionFor = p })
+                                .padding(horizontal = 8.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Avatar(p.name, p.id, 54.dp, p.online)
+                            Spacer(Modifier.width(12.dp))
+                            Column(Modifier.weight(1f)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text((if (p.isGroup) "👥 " else "") + p.name + if (p.verified) " ✔" else "", fontWeight = FontWeight.SemiBold, fontSize = 16.sp,
+                                        color = Color(t.text), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                                    NameBadge(p.id, 15.dp)
+                                    if (muted) Icon(Ic.NotificationsOff, null, tint = Color(t.secondary), modifier = Modifier.padding(end = 4.dp).size(15.dp))
+                                    if (p.disappearSec > 0) Text("⏱ ", fontSize = 12.sp)
+                                    if (last != null) Text(formatTime(last.ts), color = Color(t.secondary), fontSize = 13.sp)
+                                }
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    if (isTyping) ActivityLine(p.id, p.isGroup, s, Color(t.accent), 15.sp, Modifier.weight(1f))
+                                    else Text(
+                                        if (store.keyWarnings.containsKey(p.id)) "⚠️" else previewOf(last, s),
+                                        color = Color(t.secondary), fontSize = 15.sp,
+                                        maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f)
+                                    )
+                                    if (unread > 0) Box(
+                                        // Чат без звука — серый счётчик, как в Telegram
+                                        Modifier.clip(CircleShape).background(Color(if (muted) t.secondary else t.accent)).padding(horizontal = 7.dp, vertical = 2.dp)
+                                    ) { Text("$unread", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold) }
+                                }
                             }
                         }
                     }
+                    HorizontalDivider(
+                        modifier = Modifier.padding(start = 78.dp, end = 12.dp),
+                        thickness = 0.5.dp,
+                        color = Color(t.text).copy(alpha = 0.08f)
+                    )
                 }
                 if (foundMessages.isNotEmpty()) {
                     item { SectionHeader(s["messages_found"]) }

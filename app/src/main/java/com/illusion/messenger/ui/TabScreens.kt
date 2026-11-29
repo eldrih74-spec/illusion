@@ -21,6 +21,8 @@ import kotlinx.coroutines.withContext
 import android.net.Uri
 import androidx.compose.foundation.Image
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Slider
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.LaunchedEffect
@@ -93,8 +95,34 @@ fun ContactsScreen(nav: Nav) {
                 Spacer(Modifier.height(6.dp))
             }
             if (contacts.isEmpty()) item {
-                Text(s["contacts_empty"], color = Color(t.secondary), textAlign = TextAlign.Center,
-                    modifier = Modifier.fillMaxWidth().padding(32.dp))
+                Column(
+                    Modifier.fillMaxWidth().padding(32.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Icon(
+                        Ic.Groups,
+                        null,
+                        tint = Color(t.accent).copy(alpha = 0.7f),
+                        modifier = Modifier.size(64.dp)
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        s["no_contacts"],
+                        color = Color(t.secondary),
+                        fontSize = 15.sp,
+                        textAlign = TextAlign.Center
+                    )
+                    Spacer(Modifier.height(16.dp))
+                    Button(
+                        onClick = { nav.go(Screen.NewChat) },
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(t.accent))
+                    ) {
+                        Icon(Ic.PersonAdd, null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(s["new_chat"])
+                    }
+                }
             }
             items(contacts, key = { it.id }) { p ->
                 val online = store.online[p.id] == true

@@ -1,7 +1,16 @@
 package com.illusion.messenger.ui
 
 import com.illusion.messenger.ui.icons.Ic
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.drag
@@ -101,7 +110,7 @@ import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
-/** Шапка в стиле Telegram. */
+/** Шапка в стиле Telegram с опциональным встроенным поиском. */
 @Composable
 fun TgTopBar(
     title: String,
@@ -115,29 +124,97 @@ fun TgTopBar(
     titleBadge: (@Composable () -> Unit)? = null,
     /** Свой композабл вместо обычного Text(title) — например, анимация появления. */
     titleContent: (@Composable () -> Unit)? = null,
+    /** Встроенный поиск в шапке. */
+    searchActive: Boolean = false,
+    searchQuery: String = "",
+    onSearchQueryChange: ((String) -> Unit)? = null,
+    onSearchClose: (() -> Unit)? = null,
+    searchPlaceholder: String = "",
+    searchTrailing: (@Composable RowScope.() -> Unit)? = null,
     actions: @Composable RowScope.() -> Unit = {}
 ) {
     val t = LocalAppTheme.current
     Surface(color = Color(t.primary), shape = RectangleShape, shadowElevation = 0.dp) {
-        Row(
-            Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 4.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            if (onBack != null) IconButton(onClick = onBack) {
-                Icon(Ic.ArrowBack, contentDescription = null, tint = Color.White)
-            } else Spacer(Modifier.width(12.dp))
-            if (leading != null) { leading(); Spacer(Modifier.width(10.dp)) }
-            Column(Modifier.weight(1f).then(if (onTitleClick != null) Modifier.clickable(onClick = onTitleClick) else Modifier)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (titleContent != null) titleContent()
-                    else Text(title, color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.SemiBold,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    titleBadge?.invoke()
+        AnimatedContent(
+            targetState = searchActive && onSearchQueryChange != null,
+            transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(140)) },
+            label = "topbar_search"
+        ) { isSearch ->
+            if (isSearch && onSearchQueryChange != null) {
+                val focusRequester = remember { FocusRequester() }
+                LaunchedEffect(Unit) { focusRequester.requestFocus() }
+                Row(
+                    Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(onClick = { onSearchClose?.invoke() }) {
+                        Icon(Ic.ArrowBack, contentDescription = null, tint = Color.White)
+                    }
+                    Row(
+                        Modifier
+                            .weight(1f)
+                            .height(38.dp)
+                            .clip(RoundedCornerShape(19.dp))
+                            .background(Color.White.copy(alpha = 0.16f))
+                            .padding(horizontal = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                            if (searchQuery.isEmpty()) {
+                                Text(
+                                    searchPlaceholder,
+                                    color = Color.White.copy(alpha = 0.65f),
+                                    fontSize = 15.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            BasicTextField(
+                                value = searchQuery,
+                                onValueChange = onSearchQueryChange,
+                                singleLine = true,
+                                textStyle = TextStyle(color = Color.White, fontSize = 15.sp),
+                                cursorBrush = SolidColor(Color.White),
+                                modifier = Modifier.fillMaxWidth().focusRequester(focusRequester)
+                            )
+                        }
+                        if (searchQuery.isNotEmpty()) {
+                            Icon(
+                                Ic.Close,
+                                contentDescription = null,
+                                tint = Color.White.copy(alpha = 0.85f),
+                                modifier = Modifier
+                                    .size(20.dp)
+                                    .clip(CircleShape)
+                                    .clickable { onSearchQueryChange("") }
+                            )
+                        }
+                    }
+                    if (searchTrailing != null) searchTrailing()
+                    else Spacer(Modifier.width(8.dp))
                 }
-                if (subtitleContent != null) subtitleContent()
-                else if (subtitle != null) Text(subtitle, color = Color.White.copy(alpha = 0.7f), fontSize = 13.sp, maxLines = 1)
+            } else {
+                Row(
+                    Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (onBack != null) IconButton(onClick = onBack) {
+                        Icon(Ic.ArrowBack, contentDescription = null, tint = Color.White)
+                    } else Spacer(Modifier.width(12.dp))
+                    if (leading != null) { leading(); Spacer(Modifier.width(10.dp)) }
+                    Column(Modifier.weight(1f).then(if (onTitleClick != null) Modifier.clickable(onClick = onTitleClick) else Modifier)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (titleContent != null) titleContent()
+                            else Text(title, color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.SemiBold,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            titleBadge?.invoke()
+                        }
+                        if (subtitleContent != null) subtitleContent()
+                        else if (subtitle != null) Text(subtitle, color = Color.White.copy(alpha = 0.7f), fontSize = 13.sp, maxLines = 1)
+                    }
+                    actions()
+                }
             }
-            actions()
         }
     }
 }
