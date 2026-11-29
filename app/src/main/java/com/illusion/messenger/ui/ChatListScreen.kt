@@ -4,8 +4,6 @@ import androidx.compose.foundation.layout.size
 import com.illusion.messenger.notify.Notifier
 import com.illusion.messenger.ui.icons.Ic
 import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -33,6 +31,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.Switch
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -94,6 +93,7 @@ fun ChatListScreen(nav: Nav) {
     var newFolderName by remember { mutableStateOf("") }
     var renameFolder by remember { mutableStateOf<ChatFolder?>(null) }
     var renameText by remember { mutableStateOf("") }
+    var topMenu by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { while (true) { delay(1000); now = System.currentTimeMillis() } }
 
     val peerItems = store.peers
@@ -126,6 +126,13 @@ fun ChatListScreen(nav: Nav) {
                         IconButton(onClick = { searching = !searching; if (!searching) query = "" }) {
                             Icon(if (searching) Ic.Close else Ic.Search, null, tint = Color.White)
                         }
+                        Box {
+                            IconButton(onClick = { topMenu = true }) { Icon(Ic.MoreVert, null, tint = Color.White) }
+                            DropdownMenu(expanded = topMenu, onDismissRequest = { topMenu = false }) {
+                                DropdownMenuItem(text = { Text(s["chat_folders"]) }, leadingIcon = { Icon(Ic.Collections, null) },
+                                    onClick = { topMenu = false; manageFolders = true })
+                            }
+                        }
                     }
                 )
             }
@@ -134,20 +141,10 @@ fun ChatListScreen(nav: Nav) {
                 placeholder = { Text(s["search"]) },
                 modifier = Modifier.fillMaxWidth().padding(8.dp)
             )
-            // Вкладки папок (как в Telegram): «Все» + пользовательские папки + кнопка управления.
-            Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                LazyRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    item {
-                        FolderChip(s["folders_all"], selectedFolder == null, t, onClick = { selectedFolder = null })
-                    }
-                    items(store.folders, key = { it.id }) { f ->
-                        FolderChip(f.icon + " " + f.name, selectedFolder == f.id, t,
-                            onClick = { selectedFolder = f.id },
-                            onLongClick = { renameFolder = f; renameText = f.name })
-                    }
-                }
-                IconButton(onClick = { manageFolders = true }) { Icon(Ic.Add, null, tint = Color(t.secondary)) }
-            }
+            // Папки чатов больше не показываются отдельной строкой сверху — доступ и настройка только через
+            // меню (⋮) в шапке. Если выбранная папка вдруг стала недействительной (папки выключили/удалили),
+            // сбрасываем фильтр, чтобы список чатов не завис пустым.
+            if (!store.foldersEnabled || (selectedFolder != null && store.folders.none { it.id == selectedFolder })) selectedFolder = null
             // «Хлам» — папка «себе» для пересланных файлов и текстов. Закреплена сверху, как «Сохранённое» в Telegram.
             if (query.isBlank() || s["trash_tab"].contains(query, ignoreCase = true)) {
                 val lastTrash = store.trash.firstOrNull()
@@ -268,7 +265,7 @@ fun ChatListScreen(nav: Nav) {
             title = { Text(p.name) },
             text = {
                 Column {
-                    TextButton(onClick = { chatActionFor = null; folderPickFor = p }) { Text(s["add_to_folder"]) }
+                    if (store.foldersEnabled) TextButton(onClick = { chatActionFor = null; folderPickFor = p }) { Text(s["add_to_folder"]) }
                     TextButton(onClick = { val target = p; chatActionFor = null; toDelete = target }) {
                         Text(if (p.isGroup) s["leave_delete_group"] else s["delete_chat"], color = Color(0xFFE53935))
                     }
@@ -302,28 +299,46 @@ fun ChatListScreen(nav: Nav) {
         )
     }
 
-    // Управление папками: переименование, удаление, создание новой.
+    // Управление папками: включение/выключение всей функции, выбор активной папки для фильтра списка чатов,
+    // переименование, удаление, создание новой — всё теперь в одном месте, открывается из меню (⋮) шапки.
     if (manageFolders) AlertDialog(
         onDismissRequest = { manageFolders = false },
         title = { Text(s["chat_folders"]) },
         text = {
             Column {
-                store.folders.forEach { f ->
-                    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(f.icon + " " + f.name, color = Color(t.text), modifier = Modifier.weight(1f))
-                        IconButton(onClick = { renameFolder = f; renameText = f.name }) { Icon(Ic.Edit, null, tint = Color(t.secondary)) }
-                        IconButton(onClick = { store.deleteFolder(f.id); if (selectedFolder == f.id) selectedFolder = null }) {
-                            Icon(Ic.Delete, null, tint = Color(0xFFE53935))
+                Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(s["folders_enabled"], color = Color(t.text), modifier = Modifier.weight(1f))
+                    Switch(checked = store.foldersEnabled, onCheckedChange = { store.setFoldersEnabled(it) })
+                }
+                if (store.foldersEnabled) {
+                    HorizontalDivider()
+                    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp).clickable { selectedFolder = null; manageFolders = false },
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Text(s["folders_all"], color = if (selectedFolder == null) Color(t.accent) else Color(t.text),
+                            fontWeight = if (selectedFolder == null) FontWeight.SemiBold else FontWeight.Normal, modifier = Modifier.weight(1f))
+                        if (selectedFolder == null) Icon(Ic.Check, null, tint = Color(t.accent), modifier = Modifier.size(18.dp))
+                    }
+                    store.folders.forEach { f ->
+                        Row(Modifier.fillMaxWidth().padding(vertical = 4.dp).clickable { selectedFolder = f.id; manageFolders = false },
+                            verticalAlignment = Alignment.CenterVertically) {
+                            Text(f.icon + " " + f.name, color = if (selectedFolder == f.id) Color(t.accent) else Color(t.text),
+                                fontWeight = if (selectedFolder == f.id) FontWeight.SemiBold else FontWeight.Normal, modifier = Modifier.weight(1f))
+                            IconButton(onClick = { renameFolder = f; renameText = f.name }) { Icon(Ic.Edit, null, tint = Color(t.secondary)) }
+                            IconButton(onClick = { store.deleteFolder(f.id); if (selectedFolder == f.id) selectedFolder = null }) {
+                                Icon(Ic.Delete, null, tint = Color(0xFFE53935))
+                            }
                         }
                     }
-                }
-                HorizontalDivider()
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedTextField(value = newFolderName, onValueChange = { newFolderName = it }, singleLine = true,
-                        placeholder = { Text(s["new_folder_name"]) }, modifier = Modifier.weight(1f))
-                    IconButton(onClick = {
-                        if (newFolderName.isNotBlank()) { store.addFolder(newFolderName.trim()); newFolderName = "" }
-                    }) { Icon(Ic.Add, null, tint = Color(t.accent)) }
+                    HorizontalDivider()
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        OutlinedTextField(value = newFolderName, onValueChange = { newFolderName = it }, singleLine = true,
+                            placeholder = { Text(s["new_folder_name"]) }, modifier = Modifier.weight(1f))
+                        IconButton(onClick = {
+                            if (newFolderName.isNotBlank()) { store.addFolder(newFolderName.trim()); newFolderName = "" }
+                        }) { Icon(Ic.Add, null, tint = Color(t.accent)) }
+                    }
+                } else {
+                    Text(s["folders_disabled_hint"], color = Color(t.secondary), fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp))
                 }
             }
         },
@@ -341,19 +356,5 @@ fun ChatListScreen(nav: Nav) {
             }) { Text(s["save"]) } },
             dismissButton = { TextButton(onClick = { renameFolder = null }) { Text(s["cancel"]) } }
         )
-    }
-}
-
-/** Одна вкладка-чип в полосе папок чатов. */
-@OptIn(ExperimentalFoundationApi::class)
-@Composable
-private fun FolderChip(label: String, selected: Boolean, t: com.illusion.messenger.theme.IllusionTheme, onClick: () -> Unit, onLongClick: (() -> Unit)? = null) {
-    Box(
-        Modifier.clip(RoundedCornerShape(16.dp))
-            .background(if (selected) Color(t.accent) else Color(t.secondary).copy(alpha = 0.14f))
-            .combinedClickable(onClick = onClick, onLongClick = onLongClick ?: {})
-            .padding(horizontal = 14.dp, vertical = 7.dp)
-    ) {
-        Text(label, color = if (selected) Color.White else Color(t.text), fontSize = 14.sp, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal)
     }
 }

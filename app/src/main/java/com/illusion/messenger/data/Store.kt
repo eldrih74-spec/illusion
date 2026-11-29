@@ -45,6 +45,9 @@ class Store(context: Context) {
     val groups = mutableStateListOf<Group>()
     /** Папки чатов (Telegram-style). Порядок в списке — порядок вкладок. */
     val folders = mutableStateListOf<ChatFolder>()
+    /** Включена ли функция папок вообще — можно полностью выключить, если не нужна. */
+    var foldersEnabled by mutableStateOf(prefs.getBoolean("folders_enabled", true))
+        private set
     /** Закреплённые сообщения: чат → id сообщений (последнее закреплённое — в конце). */
     val pins = mutableStateMapOf<String, List<String>>()
     /** Удалённые сообщения и группы — чтобы пересыльщики не «воскрешали» их. */
@@ -117,6 +120,10 @@ class Store(context: Context) {
         val id = UUID.randomUUID().toString()
         ui { folders.add(ChatFolder(id, name, icon)); save() }
         return id
+    }
+    fun setFoldersEnabled(v: Boolean) = ui {
+        foldersEnabled = v
+        prefs.edit().putBoolean("folders_enabled", v).apply()
     }
     fun renameFolder(id: String, name: String) = ui {
         val i = folders.indexOfFirst { it.id == id }

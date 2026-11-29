@@ -799,6 +799,8 @@ object BaseStrings {
         "cancel" to "Cancel",
         "folders_all" to "All",
         "chat_folders" to "Chat folders",
+        "folders_enabled" to "Use chat folders",
+        "folders_disabled_hint" to "Folders are currently off — the chat list isn't filtered. Turn the switch above on to create folders and sort chats into them.",
         "add_to_folder" to "Add to folder",
         "no_folders_yet" to "No folders yet — create one below",
         "new_folder_name" to "Folder name",
