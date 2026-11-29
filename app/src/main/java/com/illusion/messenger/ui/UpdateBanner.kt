@@ -34,8 +34,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-// graphicsLayer находится в пакете androidx.compose.ui, а не androidx.compose.ui.draw — неверный путь импорта вызывал ошибку компиляции.
-import androidx.compose.ui.graphicsLayer
+// graphicsLayer находится в пакете androidx.compose.ui.graphics (как и везде в проекте) —
+// предыдущий путь импорта (androidx.compose.ui.graphicsLayer) был тоже неверным.
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
