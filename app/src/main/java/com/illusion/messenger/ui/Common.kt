@@ -144,7 +144,10 @@ fun TgTopBar(
 fun IllusionAppear(text: String, modifier: Modifier = Modifier) {
     val iceColor = Color(0xFFEAF2FF)
     val accentColor = Color(0xFF6FB7FF)
-    val letters = remember(text) { text.toList() }
+    // text.toList() бьёт строку по UTF-16 code unit — эмодзи вне базовой плоскости (surrogate pair,
+    // напр. 🎄/🎃/🐰/🌷) разваливаются на 2 "осиротевших" половинки, каждая рисуется как "?" — отсюда "??" вместо значка.
+    // Берём целые code points, чтобы такой эмодзи оставался одним "символом" анимации.
+    val letters = remember(text) { text.codePoints().toArray().map { String(Character.toChars(it)) } }
     val letterProgress = remember(text) { letters.map { Animatable(0f) } }
     val shimmer = remember(text) { Animatable(-0.6f) }
     val scatter = remember(text) {

@@ -101,13 +101,6 @@ fun SettingsScreen(nav: Nav) {
                     Text("ID: ${store.myId.take(8)}", color = Color.White.copy(alpha = 0.7f), fontSize = 13.sp)
                 }
             }
-            SectionHeader(s["profile"])
-            Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                OutlinedTextField(name, { name = it.take(40) }, label = { Text(s["my_name"]) }, singleLine = true, modifier = Modifier.weight(1f))
-                IconButton(onClick = { store.setName(name.trim()); app.node.broadcastName(); toast(ctx, s["save"] + " ✓") }) {
-                    Icon(Ic.Check, null, tint = Color(t.accent))
-                }
-            }
 
             SectionHeader(s["settings"])
             CategoryRow(Ic.Wifi, s["network"],

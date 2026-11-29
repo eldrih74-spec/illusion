@@ -205,7 +205,10 @@ class MainActivity : ComponentActivity() {
                         ) {
                             val unread = app.store.unread.filterKeys { !com.illusion.messenger.notify.Notifier.isMuted(it) }.values.sum()
                             val seasonal = app.themes.activeSeasonalConfig()
-                            Box {
+                            // contentAlignment обязателен: частицы занимают fillMaxWidth, из-за чего Box растягивается
+                            // на всю ширину, а без явного центрирования сама панель (которая по умолчанию TopStart)
+                            // уезжает влево вместо центра экрана.
+                            Box(contentAlignment = Alignment.Center) {
                                 if (seasonal != null) SeasonalParticles(
                                     seasonal, modifier = Modifier.fillMaxWidth().height(BOTTOM_BAR_HEIGHT.dp), count = 6, alpha = 0.45f
                                 )

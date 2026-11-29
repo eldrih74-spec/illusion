@@ -241,14 +241,6 @@ fun ProfileScreen(nav: Nav) {
             }
         }
 
-        SectionHeader(s["profile"])
-        Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-            OutlinedTextField(name, { name = it.take(40) }, label = { Text(s["my_name"]) }, singleLine = true, modifier = Modifier.weight(1f))
-            IconButton(onClick = { store.setName(name.trim()); node.broadcastName(); toast(ctx, s["save"] + " ✓") }) {
-                Icon(Ic.Check, null, tint = Color(t.accent))
-            }
-        }
-
         SectionHeader(s["my_id"])
         Row(
             Modifier.padding(horizontal = 16.dp).fillMaxWidth().clip(RoundedCornerShape(14.dp))
