@@ -269,9 +269,12 @@ fun ChatListScreen(nav: Nav) {
                             Spacer(Modifier.width(12.dp))
                             Column(Modifier.weight(1f)) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text((if (p.isGroup) "👥 " else "") + p.name + if (p.verified) " ✔" else "", fontWeight = FontWeight.SemiBold, fontSize = 16.sp,
-                                        color = Color(t.text), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                                    NameBadge(p.id, 15.dp)
+                                    Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                                        Text((if (p.isGroup) "👥 " else "") + p.name + if (p.verified) " ✔" else "", fontWeight = FontWeight.SemiBold, fontSize = 16.sp,
+                                            color = Color(t.text), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                                        NameBadge(p.id, 20.dp)
+                                    }
+                                    Spacer(Modifier.width(6.dp))
                                     if (muted) Icon(Ic.NotificationsOff, null, tint = Color(t.secondary), modifier = Modifier.padding(end = 4.dp).size(15.dp))
                                     if (p.disappearSec > 0) Text("⏱ ", fontSize = 12.sp)
                                     if (last != null) Text(formatTime(last.ts), color = Color(t.secondary), fontSize = 13.sp)

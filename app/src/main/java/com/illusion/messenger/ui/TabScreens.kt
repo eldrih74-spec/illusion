@@ -265,7 +265,7 @@ fun ProfileScreen(nav: Nav) {
                 Spacer(Modifier.height(12.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(store.myName, color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
-                    NameBadge(store.myId, 20.dp)
+                    NameBadge(store.myId, 26.dp)
                 }
                 Text(
                     if (node.relay.status == "online") s["relay_online"] else s["tab_profile_local"],

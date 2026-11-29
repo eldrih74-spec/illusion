@@ -69,15 +69,13 @@ import java.io.File
 
 /** Значок рядом с именем (эмодзи или своя маленькая картинка). Видно только у вас в приложении. */
 @Composable
-fun NameBadge(id: String, size: Dp = 18.dp) {
+fun NameBadge(id: String, size: Dp = 24.dp) {
     val themes = IllusionApp.instance.themes
     val badge = themes.badgeFor(id)
     if (badge.isEmpty) return
-    Spacer(Modifier.width(4.dp))
-    // Видимый «чип»-фон под значком: белый кружок с лёгкой тенью/рамкой — значок виден на любом фоне
-    // (на цветной шапке, на тёмной теме, на любом цвете текста), а не только когда повезёт с контрастом.
+    Spacer(Modifier.width(5.dp))
     Box(
-        Modifier.size(size).clip(CircleShape).background(Color.White).border(0.5.dp, Color.Black.copy(alpha = 0.12f), CircleShape),
+        Modifier.size(size),
         contentAlignment = Alignment.Center
     ) {
         if (badge.image != null) {
@@ -86,7 +84,7 @@ fun NameBadge(id: String, size: Dp = 18.dp) {
             val img = themes.badgeImage(id)
             if (img != null) Image(img, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize().clip(CircleShape))
         } else if (badge.emoji != null) {
-            Text(badge.emoji, fontSize = (size.value * 0.68f).sp)
+            Text(badge.emoji, fontSize = (size.value * 0.85f).sp)
         }
     }
 }
@@ -278,14 +276,14 @@ fun PeerDecorationDialog(id: String, onDismiss: () -> Unit) {
                     Text(s["peer_badge_none"], color = Color(t.secondary), fontSize = 13.sp)
                 } else {
                     Box(
-                        Modifier.size(56.dp).clip(CircleShape).background(Color.White).border(0.5.dp, Color.Black.copy(alpha = 0.12f), CircleShape),
+                        Modifier.size(56.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         if (badge.image != null) {
                             val img = themes.peerBadgeImageOnly(id)
                             if (img != null) Image(img, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize().clip(CircleShape))
                         } else if (badge.emoji != null) {
-                            Text(badge.emoji, fontSize = 28.sp)
+                            Text(badge.emoji, fontSize = 40.sp)
                         }
                     }
                 }

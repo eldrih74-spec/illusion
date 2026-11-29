@@ -583,7 +583,7 @@ private fun ChatScreenBody(nav: Nav, peerId: String) {
                 }
             ) else TgTopBar(
                 title = peerName + if (peer?.verified == true) " ✔" else "",
-                titleBadge = { NameBadge(peerId, 16.dp) },
+                titleBadge = { NameBadge(peerId, 22.dp) },
                 subtitle = when {
                     isTyping -> activityText(peerId, isGroup, s)
                     isGroup -> s["members_count"] + ": " + (group?.members?.size ?: 0)

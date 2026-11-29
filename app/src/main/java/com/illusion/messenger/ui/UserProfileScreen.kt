@@ -127,7 +127,7 @@ private fun UserProfileBody(nav: Nav, peerId: String) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(name + if (peer?.verified == true) " ✔" else "", color = Color.White, fontSize = 23.sp, fontWeight = FontWeight.SemiBold,
                         textAlign = TextAlign.Center, modifier = Modifier.padding(horizontal = 24.dp))
-                    NameBadge(peerId, 20.dp)
+                    NameBadge(peerId, 26.dp)
                 }
                 if (typing) ActivityLine(peerId, false, s, Color.White.copy(alpha = 0.95f), 14.sp)
                 else Text(if (online) s["online"] else s["offline"],

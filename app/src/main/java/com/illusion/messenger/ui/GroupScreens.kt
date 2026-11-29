@@ -120,7 +120,7 @@ fun GroupInfoScreen(nav: Nav, gid: String) {
                 ProfileBackdrop(g.id, Modifier.fillMaxWidth()) {
                     Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                         Avatar(g.name, g.id, 64.dp, fullScreenView = true)
-                        NameBadge(g.id, 18.dp)
+                        NameBadge(g.id, 24.dp)
                         Spacer(Modifier.width(14.dp))
                         OutlinedTextField(name, { name = it.take(40) }, label = { Text(s["group_name"]) }, singleLine = true,
                             modifier = Modifier.weight(1f), enabled = !g.left,

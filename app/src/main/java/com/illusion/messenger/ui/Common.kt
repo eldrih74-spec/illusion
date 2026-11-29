@@ -206,7 +206,7 @@ fun TgTopBar(
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             if (titleContent != null) titleContent()
                             else Text(title, color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.SemiBold,
-                                maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                             titleBadge?.invoke()
                         }
                         if (subtitleContent != null) subtitleContent()
