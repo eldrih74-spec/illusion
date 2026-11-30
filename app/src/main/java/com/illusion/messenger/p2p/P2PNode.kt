@@ -141,7 +141,7 @@ class P2PNode(private val context: Context, private val store: Store, private va
             .put(fname ?: "").put(reply ?: "").put(ttl).put(h).toString().toByteArray(Charsets.UTF_8)
     }
     private val rnd = SecureRandom()
-    private val nsd = context.getSystemService(Context.NSD_SERVICE) as NsdManager
+    private val nsd = context.getSystemService(Context.NSD_SERVICE) as? NsdManager
     private var multicastLock: WifiManager.MulticastLock? = null
     private val resolveQueue = ConcurrentLinkedQueue<NsdServiceInfo>()
     @Volatile private var resolving = false
@@ -162,8 +162,8 @@ class P2PNode(private val context: Context, private val store: Store, private va
     fun start() {
         io.execute { runServer() }
         try {
-            val wifi = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
-            multicastLock = wifi.createMulticastLock("illusion").apply { setReferenceCounted(false); acquire() }
+            val wifi = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+            multicastLock = wifi?.createMulticastLock("illusion")?.apply { setReferenceCounted(false); acquire() }
         } catch (e: Exception) { Log.w(TAG, "multicast lock", e) }
         registerService()
         startDiscovery()
@@ -256,6 +256,7 @@ class P2PNode(private val context: Context, private val store: Store, private va
     }
 
     private fun registerService() {
+        val mgr = nsd ?: return
         try {
             val info = NsdServiceInfo().apply {
                 serviceName = myServiceName
@@ -264,7 +265,7 @@ class P2PNode(private val context: Context, private val store: Store, private va
                 setAttribute("id", store.myId)
                 setAttribute("name", store.myName.take(40))
             }
-            nsd.registerService(info, NsdManager.PROTOCOL_DNS_SD, regListener)
+            mgr.registerService(info, NsdManager.PROTOCOL_DNS_SD, regListener)
         } catch (e: Exception) { Log.w(TAG, "NSD register", e) }
     }
 
@@ -284,18 +285,20 @@ class P2PNode(private val context: Context, private val store: Store, private va
     }
 
     private fun startDiscovery() {
-        try { nsd.discoverServices(SERVICE_TYPE, NsdManager.PROTOCOL_DNS_SD, discoveryListener) }
+        val mgr = nsd ?: return
+        try { mgr.discoverServices(SERVICE_TYPE, NsdManager.PROTOCOL_DNS_SD, discoveryListener) }
         catch (e: Exception) { Log.w(TAG, "discover", e) }
     }
 
     @Suppress("DEPRECATION")
     @Synchronized
     private fun resolveNext() {
+        val mgr = nsd ?: return
         if (resolving) return
         val info = resolveQueue.poll() ?: return
         resolving = true
         try {
-            nsd.resolveService(info, object : NsdManager.ResolveListener {
+            mgr.resolveService(info, object : NsdManager.ResolveListener {
                 override fun onResolveFailed(si: NsdServiceInfo, errorCode: Int) { resolving = false; resolveNext() }
                 override fun onServiceResolved(si: NsdServiceInfo) {
                     resolving = false

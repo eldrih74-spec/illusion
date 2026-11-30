@@ -34,7 +34,7 @@ class IllusionApp : Application() {
         store = Store(this)
         themes = ThemeManager(this)
         langs = LangManager(this)
-        identity = Identity()
+        identity = Identity(this)
         lock = AppLock(this)
         Notifier.init(this)
         node = P2PNode(this, store, identity)
