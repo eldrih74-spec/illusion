@@ -150,7 +150,7 @@ object Images {
     }
 
     private fun decodeDownsampledUri(ctx: Context, uri: Uri, maxDim: Int): Bitmap? {
-
+        val safeMax = maxDim.coerceAtLeast(1)
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         ctx.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
         if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
