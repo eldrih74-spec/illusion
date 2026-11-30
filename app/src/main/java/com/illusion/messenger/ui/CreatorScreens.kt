@@ -335,7 +335,6 @@ fun StickerManagerScreen(nav: Nav) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(p.name, fontWeight = FontWeight.SemiBold, fontSize = 17.sp, color = Color(t.text), modifier = Modifier.weight(1f))
                         IconButton(onClick = { gifTarget = p.id; gifPicker.launch("image/*") }) { Icon(Ic.Gif, s["import_animated"], tint = Color(t.accent)) }
-                        IconButton(onClick = { nav.go(Screen.Creator(sticker = true, packId = p.id)) }) { Icon(Ic.Add, null, tint = Color(t.accent)) }
                         IconButton(onClick = { packToDelete = p.id }) { Icon(Ic.Delete, null, tint = Color(t.secondary)) }
                     }
                     p.stickers.distinctBy { it.id }.chunked(4).forEach { row ->

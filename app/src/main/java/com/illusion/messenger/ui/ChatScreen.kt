@@ -564,7 +564,13 @@ private fun ChatScreenBody(nav: Nav, peerId: String) {
         if (body.isEmpty()) return
         val e = editing
         if (e != null) { node.edit(peerId, e.id, body); editing = null }
-        else node.send(peerId, MsgKind.TEXT, body, replyTo = takeReply())
+        else {
+            node.send(peerId, MsgKind.TEXT, body, replyTo = takeReply())
+            // Отправленные эмодзи (обычные и свои «:code:») автоматически попадают в «Избранное»,
+            // поверх всех остальных — без необходимости долгого нажатия.
+            P2PNode.EMOJI_RE.findAll(body).forEach { store.addFavoriteEmoji(it.value) }
+            STANDARD_EMOJI.forEach { if (body.contains(it)) store.addFavoriteEmoji(it) }
+        }
         text = TextFieldValue("")
     }
 
@@ -949,7 +955,12 @@ private fun ChatScreenBody(nav: Nav, peerId: String) {
                                     store.saveMedia(src.readBytes(), file.substringAfterLast('.', "webp"))
                                 }.getOrNull() else null
                             }
-                            if (saved != null) node.send(peerId, MsgKind.STICKER, "", saved, replyTo = reply)
+                            if (saved != null) {
+                                node.send(peerId, MsgKind.STICKER, "", saved, replyTo = reply)
+                                // Отправленный стикер/GIF (GIF — тот же механизм, анимированный файл в наборе
+                                // стикеров) автоматически попадает в «Избранное», как и эмодзи выше.
+                                store.addFavoriteSticker(file)
+                            }
                         }
                     },
                     onCreateEmoji = { nav.go(Screen.Creator(sticker = false, packId = null)) },

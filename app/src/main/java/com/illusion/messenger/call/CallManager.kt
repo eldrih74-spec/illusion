@@ -102,8 +102,11 @@ class CallManager(private val ctx: Context, private val store: Store, private va
 
     val egl: EglBase.Context get() = (eglBase ?: EglBase.create().also { eglBase = it }).eglBaseContext
 
+    // По умолчанию включён: без STUN ICE-обмен видит только локальные (host) адреса — звонок
+    // через интернет (разные сети/NAT) никогда не устанавливается и вечно висит на «Соединение…»,
+    // пока не истечёт таймаут. Пользователь всё ещё может отключить его в Настройках → Сеть.
     var useStun: Boolean
-        get() = prefs.getBoolean("stun", false)
+        get() = prefs.getBoolean("stun", true)
         set(v) { prefs.edit().putBoolean("stun", v).apply() }
 
     private fun s() = IllusionApp.instance.langs.currentStringsSnapshot()

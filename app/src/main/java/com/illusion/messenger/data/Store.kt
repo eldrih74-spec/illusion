@@ -519,10 +519,21 @@ class Store(context: Context) {
         save()
     }
 
+    /** Автоматически добавляет в «Избранное» при ОТПРАВКЕ (в отличие от toggle — никогда не
+     *  снимает, если уже там есть). Используется, когда пользователь реально отправил эмодзи/
+     *  стикер/GIF собеседнику, а не только долгим нажатием отметил вручную. */
+    fun addFavoriteEmoji(token: String) = ui {
+        if (token !in favoriteEmoji) { favoriteEmoji.add(token); save() }
+    }
+
     fun isFavoriteSticker(file: String) = file in favoriteStickers
     fun toggleFavoriteSticker(file: String) = ui {
         if (!favoriteStickers.remove(file)) favoriteStickers.add(file)
         save()
+    }
+
+    fun addFavoriteSticker(file: String) = ui {
+        if (file !in favoriteStickers) { favoriteStickers.add(file); save() }
     }
 
     // ---------- «Хлам»: пересланные себе медиафайлы и тексты ----------
