@@ -347,7 +347,9 @@ fun StickerManagerScreen(nav: Nav) {
                             repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
                         }
                     }
-                    if (p.stickers.isEmpty()) TextButton(onClick = { nav.go(Screen.Creator(sticker = true, packId = p.id)) }) { Text("+ " + s["add_sticker"]) }
+                    // Обычный (нарисованный) стикер теперь можно добавить в ЛЮБОЙ набор, а не только
+                    // в пустой — раньше кнопка пропадала после первого добавленного стикера.
+                    TextButton(onClick = { nav.go(Screen.Creator(sticker = true, packId = p.id)) }) { Text("+ " + s["add_sticker"]) }
                 }
             }
         }
