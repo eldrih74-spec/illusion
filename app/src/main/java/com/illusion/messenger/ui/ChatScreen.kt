@@ -45,6 +45,8 @@ import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalBottomSheet
 import kotlinx.coroutines.CancellationException
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -599,9 +601,16 @@ private fun ChatScreenBody(nav: Nav, peerId: String) {
                     val img = remember(wp.absolutePath) { Images.load(wp, 1920) }
                     // Эффект параллакса: обои сдвигаются медленнее самого списка сообщений, создавая ощущение глубины,
                     // плюс лёгкий масштаб, чтобы при сдвиге не было видно края картинки.
-                    val parallaxY = listState.firstVisibleItemScrollOffset * 0.08f + listState.firstVisibleItemIndex * 2.5f
+                    // Цель пересчитывается на каждый кадр скролла, а сама картинка плавно "догоняет" её мягкой пружиной,
+                    // без рывков и скачков при быстрой прокрутке.
+                    val parallaxTarget = listState.firstVisibleItemScrollOffset * 0.08f + listState.firstVisibleItemIndex * 2.5f
+                    val parallaxY by animateFloatAsState(
+                        targetValue = parallaxTarget.coerceIn(-80f, 80f),
+                        animationSpec = spring(dampingRatio = 1f, stiffness = Spring.StiffnessLow),
+                        label = "chatWallpaperParallax"
+                    )
                     if (img != null) Image(img, null,
-                        Modifier.fillMaxSize().graphicsLayer { translationY = parallaxY.coerceIn(-80f, 80f); scaleX = 1.06f; scaleY = 1.06f },
+                        Modifier.fillMaxSize().graphicsLayer { translationY = parallaxY; scaleX = 1.06f; scaleY = 1.06f },
                         contentScale = ContentScale.Crop)
                     Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = app.themes.dimFor(peerId))))
                 }
