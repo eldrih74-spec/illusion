@@ -95,7 +95,7 @@ private fun UserProfileBody(nav: Nav, peerId: String) {
 
     val callPerms = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { res ->
         if (res[Manifest.permission.RECORD_AUDIO] != true) { toast(ctx, s["mic_permission"]); return@rememberLauncherForActivityResult }
-        app.calls.startCall(peerId, pendingVideo && res[Manifest.permission.CAMERA] == true)?.let { toast(ctx, s[it]) }
+        app.calls.startCall(peerId, pendingVideo && res[Manifest.permission.CAMERA] == true) { toast(ctx, s[it]) }
     }
     fun call(video: Boolean) {
         pendingVideo = video

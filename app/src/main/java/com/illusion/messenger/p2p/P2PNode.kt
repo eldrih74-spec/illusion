@@ -331,6 +331,18 @@ class P2PNode(private val context: Context, private val store: Store, private va
     fun isOnline(peerId: String) = sessions[peerId]?.alive == true
     fun peerVersion(peerId: String) = sessions[peerId]?.takeIf { it.alive }?.version ?: 0
 
+    /** Активно пытается установить соединение с собеседником (так же, как при отправке
+     *  сообщения через deliver()/sessionFor), прежде чем сдаться — используется при старте
+     *  звонка, чтобы не отказывать «нет соединения» только из-за того, что сессия сейчас
+     *  неактивна (например, истекла от бездействия), хотя собеседник всё ещё в сети. */
+    fun ensureSession(peerId: String, done: (Boolean) -> Unit) {
+        if (sessions[peerId]?.alive == true) { done(true); return }
+        io.execute {
+            val s = sessionFor(peerId)
+            store.ui { done(s != null) }
+        }
+    }
+
     fun connectTo(host: String, port: Int, done: (String?) -> Unit) {
         io.execute {
             val id = openSession(host, port)?.peerId

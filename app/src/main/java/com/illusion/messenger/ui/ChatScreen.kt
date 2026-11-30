@@ -373,7 +373,7 @@ private fun ChatScreenBody(nav: Nav, peerId: String) {
     val callPermissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { res ->
         if (res[Manifest.permission.RECORD_AUDIO] != true) { toast(ctx, s["mic_permission"]); return@rememberLauncherForActivityResult }
         val withVideo = pendingVideoCall && res[Manifest.permission.CAMERA] == true
-        calls.startCall(peerId, withVideo)?.let { toast(ctx, s[it]) }
+        calls.startCall(peerId, withVideo) { toast(ctx, s[it]) }
     }
     fun call(video: Boolean) {
         pendingVideoCall = video

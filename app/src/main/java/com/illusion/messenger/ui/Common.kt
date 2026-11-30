@@ -486,8 +486,18 @@ fun Avatar(name: String, id: String, size: Dp = 52.dp, online: Boolean = false, 
         else Box(Modifier.fillMaxSize().clip(CircleShape).background(avatarColor(id)), contentAlignment = Alignment.Center) {
             Text(initials(name), color = Color.White, fontWeight = FontWeight.Bold, fontSize = (size.value * 0.38f).sp)
         }
+        // Значок «В сети» выравнивался по углу квадратного бокса, а не по окружности самого
+        // градиентного кольца — угол квадрата дальше от центра, чем дуга кольца, поэтому значок
+        // вылезал за его край. Подтягиваем его по диагонали ровно на величину overflow, чтобы он
+        // не выходил за внешний край кольца при любом размере аватара.
+        val badgeSize = size * 0.3f
+        val ringPad = 1.4.dp
+        val axisDist = size / 2f - ringPad - badgeSize / 2f
+        val diagDist = axisDist * 1.4142f
+        val overflow = (diagDist + badgeSize / 2f) - size / 2f
+        val pullIn = if (overflow > 0.dp) overflow / 1.4142f else 0.dp
         if (online) Box(
-            Modifier.align(Alignment.BottomEnd).size(size * 0.3f).clip(CircleShape)
+            Modifier.align(Alignment.BottomEnd).offset(x = -pullIn, y = -pullIn).size(badgeSize).clip(CircleShape)
                 .background(Color(t.background)).padding(2.dp).clip(CircleShape)
                 .shadow(3.dp, CircleShape, spotColor = Color(0xFF4FCE5D), ambientColor = Color(0xFF4FCE5D))
                 .background(Color(0xFF4FCE5D))

@@ -111,10 +111,19 @@ class CallManager(private val ctx: Context, private val store: Store, private va
 
     // ---------------------------------- Управление ----------------------------------
     /** Начать звонок. Возвращает ключ строки ошибки или null. */
-    fun startCall(pid: String, withVideo: Boolean): String? {
-        if (state != CallState.IDLE) return "call_busy_self"
-        if (!node.isOnline(pid)) return "not_connected"
-        if (node.peerVersion(pid) < 3) return "needs_update"
+    fun startCall(pid: String, withVideo: Boolean, onError: (String) -> Unit = {}) {
+        if (state != CallState.IDLE) { onError("call_busy_self"); return }
+        if (node.isOnline(pid)) { startCallNow(pid, withVideo, onError); return }
+        // Сессия сейчас неактивна — как и при отправке сообщений, активно пробуем
+        // установить соединение (напрямую или через relay), а не сразу сдаёмся.
+        node.ensureSession(pid) { ok ->
+            if (ok) startCallNow(pid, withVideo, onError) else onError("not_connected")
+        }
+    }
+
+    private fun startCallNow(pid: String, withVideo: Boolean, onError: (String) -> Unit) {
+        if (state != CallState.IDLE) { onError("call_busy_self"); return }
+        if (node.peerVersion(pid) < 3) { onError("needs_update"); return }
         val callCid = UUID.randomUUID().toString()
         cid = callCid
         activePeerId = pid
@@ -127,7 +136,6 @@ class CallManager(private val ctx: Context, private val store: Store, private va
         }
         main.postDelayed(ringTimeout, 45_000)
         IllusionService.callStarted(ctx, withVideo)
-        return null
     }
 
     fun accept() {
