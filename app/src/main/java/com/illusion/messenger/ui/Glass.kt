@@ -69,7 +69,8 @@ import androidx.compose.ui.unit.sp
 import com.illusion.messenger.i18n.LocalStrings
 import com.illusion.messenger.ui.icons.Ic
 import com.illusion.messenger.theme.LocalAppTheme
-import kotlin.math.PI
+import com.illusion.messenger.theme.accentGradientEnd
+
 import kotlin.math.sin
 
 /*
@@ -307,7 +308,9 @@ fun GlassBottomBar(state: GlassState?, current: Tab, unread: Int, modifier: Modi
 fun GlassFab(state: GlassState?, icon: ImageVector, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val t = LocalAppTheme.current
     GlassSurface(state, CircleShape, modifier.size(58.dp)) {
-        Box(Modifier.matchParentSize().background(Color(t.accent).copy(alpha = 0.78f)).clickable(onClick = onClick),
+        // Градиент акцент → производный оттенок вместо плоского цвета — более «флагманский» вид кнопки.
+        val grad = Brush.linearGradient(listOf(Color(t.accent).copy(alpha = 0.82f), Color(t.accentGradientEnd()).copy(alpha = 0.82f)))
+        Box(Modifier.matchParentSize().background(grad).clickable(onClick = onClick),
             contentAlignment = Alignment.Center) {
             Icon(icon, null, tint = Color.White)
         }

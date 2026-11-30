@@ -50,6 +50,7 @@ import android.widget.Toast
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.ui.draw.shadow
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -102,7 +103,8 @@ import androidx.compose.runtime.mutableFloatStateOf
 import com.illusion.messenger.data.Avatars
 import com.illusion.messenger.i18n.LocalStrings
 import com.illusion.messenger.theme.LocalAppTheme
-import kotlinx.coroutines.Dispatchers
+import com.illusion.messenger.theme.accentGradientEnd
+
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
@@ -465,7 +467,13 @@ fun Avatar(name: String, id: String, size: Dp = 52.dp, online: Boolean = false, 
     val photo = if (anim == null) Avatars.image(id) else null
     var viewing by remember { mutableStateOf(false) }
     val canView = fullScreenView && ((anim != null && anim.frames.isNotEmpty()) || photo != null)
-    Box(Modifier.size(size).then(if (canView) Modifier.clickable { viewing = true } else Modifier)) {
+    // Тонкое градиентное кольцо вокруг аватара (акцент темы → производный оттенок) — лёгкий флагманский штрих,
+    // одинаково применяется к фото, анимации и инициалам, не меняя логику различения собеседников по цвету.
+    val ring = Brush.linearGradient(listOf(Color(t.accent), Color(t.accentGradientEnd())))
+    Box(Modifier.size(size)
+        .then(if (canView) Modifier.clickable { viewing = true } else Modifier)
+        .border(1.4.dp, ring, CircleShape)
+        .padding(1.4.dp)) {
         if (anim != null && anim.frames.isNotEmpty()) {
             val frame by produceState(0, anim) {
                 val d = (1000L / anim.fps.coerceAtLeast(1)).coerceAtLeast(16L)
@@ -479,7 +487,9 @@ fun Avatar(name: String, id: String, size: Dp = 52.dp, online: Boolean = false, 
         }
         if (online) Box(
             Modifier.align(Alignment.BottomEnd).size(size * 0.3f).clip(CircleShape)
-                .background(Color(t.background)).padding(2.dp).clip(CircleShape).background(Color(0xFF4FCE5D))
+                .background(Color(t.background)).padding(2.dp).clip(CircleShape)
+                .shadow(3.dp, CircleShape, spotColor = Color(0xFF4FCE5D), ambientColor = Color(0xFF4FCE5D))
+                .background(Color(0xFF4FCE5D))
         )
     }
     if (canView && viewing) AvatarViewerDialog(anim, photo) { viewing = false }

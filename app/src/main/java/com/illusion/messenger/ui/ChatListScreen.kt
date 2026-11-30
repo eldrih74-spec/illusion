@@ -20,6 +20,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -64,7 +65,8 @@ import com.illusion.messenger.data.TRASH_ID
 import com.illusion.messenger.i18n.LocalStrings
 import com.illusion.messenger.i18n.Strings
 import com.illusion.messenger.theme.LocalAppTheme
-import kotlinx.coroutines.delay
+import com.illusion.messenger.theme.accentGradientEnd
+
 
 data class ChatItem(val id: String, val name: String, val isGroup: Boolean, val verified: Boolean,
                     val disappearSec: Int, val online: Boolean)
@@ -289,7 +291,11 @@ fun ChatListScreen(nav: Nav) {
                                     )
                                     if (unread > 0) Box(
                                         // Чат без звука — серый счётчик, как в Telegram
-                                        Modifier.clip(CircleShape).background(Color(if (muted) t.secondary else t.accent)).padding(horizontal = 7.dp, vertical = 2.dp)
+                                        // Для не-замьюченного чата счётчик рисуется градиентом (акцент → производный оттенок),
+                                        // для замьюченного — остаётся плоским серым, чтобы не привлекать внимание.
+                                        Modifier.clip(CircleShape)
+                                            .background(if (muted) Brush.linearGradient(listOf(Color(t.secondary), Color(t.secondary))) else Brush.linearGradient(listOf(Color(t.accent), Color(t.accentGradientEnd()))))
+                                            .padding(horizontal = 7.dp, vertical = 2.dp)
                                     ) { Text("$unread", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold) }
                                 }
                             }

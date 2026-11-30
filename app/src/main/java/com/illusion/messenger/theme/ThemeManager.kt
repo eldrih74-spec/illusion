@@ -25,6 +25,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import org.json.JSONArray
@@ -86,6 +87,21 @@ data class IllusionTheme(
     }
 }
 
+/**
+ * Второй цвет градиента, автоматически получаемый из акцента темы сдвигом оттенка
+ * (без изменения модели темы/JSON — работает для любой темы, встроенной или своей).
+ * Используется для лёгких градиентных акцентов (кнопка «Новый чат», кольцо аватара,
+ * счётчик непрочитанных) — более «флагманский» вид без необходимости задавать второй цвет вручную.
+ */
+fun IllusionTheme.accentGradientEnd(): Int {
+    val hsv = FloatArray(3)
+    android.graphics.Color.colorToHSV(accent, hsv)
+    hsv[0] = (hsv[0] - 42f + 360f) % 360f
+    hsv[2] = (hsv[2] * 0.92f).coerceIn(0f, 1f)
+    return android.graphics.Color.HSVToColor(android.graphics.Color.alpha(accent), hsv)
+}
+fun IllusionTheme.accentBrush(): Brush = Brush.linearGradient(listOf(Color(accent), Color(accentGradientEnd())))
+
 private fun c(v: Long) = v.toInt()
 
 val BUILT_IN_THEMES = listOf(
@@ -98,6 +114,9 @@ val BUILT_IN_THEMES = listOf(
     IllusionTheme("illusion", "Иллюзия", true,
         c(0xFF2A1B3D), c(0xFFB388FF), c(0xFF1A1226), c(0xFF120C1C),
         c(0xFF5B3A8C), c(0xFF2A2038), c(0xFFFFFFFF), c(0xFF9C8FB0), true, icon = "\u2728"),
+    IllusionTheme("illusion_aurora", "Illusion Aurora", true,
+        c(0xFF0A0C0E), c(0xFF2FE6C8), c(0xFF050607), c(0xFF0B0D10),
+        c(0xFF123B35), c(0xFF15181C), c(0xFFFFFFFF), c(0xFF8A9199), true, icon = "\ud83c\udf0c"),
 )
 
 /** Значки для узорчатого фона профиля (тайлинг по шапке). */
@@ -834,8 +853,8 @@ fun IllusionMaterialTheme(t: IllusionTheme, content: @Composable () -> Unit) {
             colorScheme = scheme,
             typography = typography,
             shapes = Shapes(
-                extraSmall = RoundedCornerShape(14.dp),   // поля ввода, выпадающие меню
-                small = RoundedCornerShape(16.dp),
+                extraSmall = RoundedCornerShape(16.dp),   // поля ввода, выпадающие меню
+                small = RoundedCornerShape(18.dp),
                 medium = RoundedCornerShape(20.dp),
                 large = RoundedCornerShape(24.dp),
                 extraLarge = RoundedCornerShape(28.dp)    // диалоги
