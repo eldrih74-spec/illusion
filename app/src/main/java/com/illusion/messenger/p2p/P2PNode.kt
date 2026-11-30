@@ -425,7 +425,11 @@ class P2PNode(private val context: Context, private val store: Store, private va
             }
             // Сначала доставляем отложенные сообщения, затем накопленные служебные команды (read/edit/del),
             // чтобы получатель не получил отметку/удаление раньше самого сообщения.
-            msgs.filter { it.peerId == pid && it.outgoing && it.status == MsgStatus.PENDING }.forEach { deliver(it) }
+            // Повторно отправляем не только PENDING, но и SENT: статус SENT означает лишь то, что
+            // данные были успешно записаны в сокет на момент отправки — это не гарантирует, что
+            // собеседник их реально получил и обработал (ack мог не дойти из-за разрыва связи,
+            // убийства процесса получателя и т.п.). Без этого такие сообщения терялись навсегда.
+            msgs.filter { it.peerId == pid && it.outgoing && it.status < MsgStatus.DELIVERED }.forEach { deliver(it) }
             msgs.filter { pid in it.pendingTo && relayAllowed(it) }.forEach { deliverGroupTo(it.id, pid) }
             outbox[pid]?.let { q ->
                 synchronized(q) {
