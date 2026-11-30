@@ -53,6 +53,9 @@ class Store(context: Context) {
     /** Включена ли функция папок вообще — можно полностью выключить, если не нужна. */
     var foldersEnabled by mutableStateOf(prefs.getBoolean("folders_enabled", true))
         private set
+    /** Закреплено ли «Избранное» сверху списка чатов, или скрыто (видно только из поиска/иначе). */
+    var favoritesPinned by mutableStateOf(prefs.getBoolean("favorites_pinned", true))
+        private set
     /** Закреплённые сообщения: чат → id сообщений (последнее закреплённое — в конце). */
     val pins = mutableStateMapOf<String, List<String>>()
     /** Удалённые сообщения и группы — чтобы пересыльщики не «воскрешали» их. */
