@@ -118,7 +118,7 @@ class RelayClient(private val myId: () -> String, private val onIncoming: (Conn)
     val enabled get() = url.isNotEmpty()
     val isOnlineState get() = statusSnap == "online"
 
-    private fun setStatus(s: String) {
+    private fun updateStatus(s: String) {
         statusSnap = s
         if (Looper.myLooper() == Looper.getMainLooper()) status = s
         else main.post { status = s }
@@ -130,7 +130,7 @@ class RelayClient(private val myId: () -> String, private val onIncoming: (Conn)
         generation++
         control?.cancel(); control = null
         backoff = 2
-        if (url.isEmpty()) { setStatus("off"); return }
+        if (url.isEmpty()) { updateStatus("off"); return }
         connectControl(generation)
     }
 
@@ -161,8 +161,8 @@ class RelayClient(private val myId: () -> String, private val onIncoming: (Conn)
     @Synchronized
     private fun connectControl(gen: Int) {
         if (gen != generation || url.isEmpty()) return
-        setStatus("connecting")
-        val req = try { Request.Builder().url(url).build() } catch (e: Exception) { setStatus("error: bad address"); return }
+        updateStatus("connecting")
+        val req = try { Request.Builder().url(url).build() } catch (e: Exception) { updateStatus("error: bad address"); return }
         val timedOut = java.util.concurrent.atomic.AtomicBoolean(false)
         // Сервер не ответил (спящий бесплатный сервер, неверный адрес, прокси) — не ждём вечно
         sched.schedule({
@@ -177,7 +177,7 @@ class RelayClient(private val myId: () -> String, private val onIncoming: (Conn)
                 when (m.optString("t")) {
                     "listening" -> {
                         synchronized(this@RelayClient) {
-                            if (gen == generation) { setStatus("online"); backoff = 2 }
+                            if (gen == generation) { updateStatus("online"); backoff = 2 }
                         }
                     }
                     "incoming" -> {
@@ -186,7 +186,7 @@ class RelayClient(private val myId: () -> String, private val onIncoming: (Conn)
                     }
                     "err" -> {
                         synchronized(this@RelayClient) {
-                            if (gen == generation) setStatus("error: " + m.optString("e"))
+                            if (gen == generation) updateStatus("error: " + m.optString("e"))
                         }
                     }
                 }
@@ -206,7 +206,7 @@ class RelayClient(private val myId: () -> String, private val onIncoming: (Conn)
     @Synchronized
     private fun retry(gen: Int, why: String) {
         if (gen != generation) return
-        setStatus("error: $why")
+        updateStatus("error: $why")
         val d = backoff
         backoff = minOf(backoff * 2, 60)
         sched.schedule({ connectControl(gen) }, d, TimeUnit.SECONDS)
