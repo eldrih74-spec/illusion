@@ -32,8 +32,10 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -41,6 +43,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -77,24 +80,28 @@ fun TrashScreen(nav: Nav) {
     val t = LocalAppTheme.current
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
-    var viewer by remember { mutableStateOf<File?>(null) }
+    var viewer by remember { mutableStateOf<Pair<File, String?>?>(null) }
     var actionsFor by remember { mutableStateOf<TrashItem?>(null) }
     var toRemove by remember { mutableStateOf<TrashItem?>(null) }
     var toForward by remember { mutableStateOf<TrashItem?>(null) }
     var addMenu by remember { mutableStateOf(false) }
 
+    DisposableEffect(Unit) { onDispose { AudioPlayer.stop() } }
+
     val pickPhotoVideo = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri: Uri? ->
         if (uri != null) scope.launch {
             val mime = ctx.contentResolver.getType(uri) ?: ""
-            withContext(Dispatchers.IO) {
-                if (mime.startsWith("video/")) {
+            val isVid = mime.startsWith("video/")
+            val ok = withContext(Dispatchers.IO) {
+                if (isVid) {
                     val bytes = Images.readLimited(ctx, uri, P2PNode.MAX_MEDIA)
-                    if (bytes != null) store.addToTrashFromDevice(MsgKind.VIDEO, bytes, "mp4", null) else null
+                    if (bytes != null) { store.addToTrashFromDevice(MsgKind.VIDEO, bytes, "mp4", null); true } else false
                 } else {
                     val bytes = Images.compressPhoto(ctx, uri)
-                    if (bytes != null) store.addToTrashFromDevice(MsgKind.PHOTO, bytes, "jpg", null) else null
+                    if (bytes != null) { store.addToTrashFromDevice(MsgKind.PHOTO, bytes, "jpg", null); true } else false
                 }
-            } ?: toast(ctx, s["file_too_large"])
+            }
+            if (!ok) toast(ctx, if (isVid) s["file_too_large"] else s["photo_failed"])
         }
     }
     val pickFile = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
@@ -127,7 +134,7 @@ fun TrashScreen(nav: Nav) {
                 Text(s["trash_forward_hint"], color = Color(t.secondary), textAlign = TextAlign.Center)
             }
         } else LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(10.dp)) {
-            items(store.trash, key = { it.id }) { ti ->
+            items(store.trash.distinctBy { it.id }, key = { it.id }) { ti ->
                 val file = ti.file?.let { store.media(it) }
                 Column(
                     Modifier.fillMaxWidth().padding(vertical = 6.dp).clip(RoundedCornerShape(14.dp))
@@ -135,9 +142,7 @@ fun TrashScreen(nav: Nav) {
                         .combinedClickable(
                             onClick = {
                                 when (ti.kind) {
-                                    // Любой визуальный файл в "Хламе" открывается в полноэкранном просмотрщике по нажатию,
-                                    // включая стикеры — раньше они просто игнорировали нажатие.
-                                    MsgKind.PHOTO, MsgKind.FILE, MsgKind.VIDEO, MsgKind.STICKER -> if (file != null) viewer = file
+                                    MsgKind.PHOTO, MsgKind.FILE, MsgKind.VIDEO, MsgKind.STICKER -> if (file != null) viewer = file to ti.fileName
                                     MsgKind.VOICE -> file?.let { AudioPlayer.toggle(it) }
                                     else -> {}
                                 }
@@ -154,8 +159,10 @@ fun TrashScreen(nav: Nav) {
                     when (ti.kind) {
                         MsgKind.TEXT -> Text(ti.text, color = Color(t.text))
                         MsgKind.PHOTO -> {
-                            val img = remember(file) { file?.let { Images.load(it, 720) } }
-                            if (img != null) Image(img, null, Modifier.fillMaxWidth().height(200.dp).clip(RoundedCornerShape(10.dp)), contentScale = ContentScale.Crop)
+                            val img by produceState<ImageBitmap?>(null, file?.absolutePath) {
+                                value = withContext(Dispatchers.IO) { file?.let { Images.load(it, 720) } }
+                            }
+                            img?.let { Image(it, null, Modifier.fillMaxWidth().height(200.dp).clip(RoundedCornerShape(10.dp)), contentScale = ContentScale.Crop) }
                         }
                         MsgKind.VIDEO -> {
                             // Видео в "Хламе" теперь тоже проигрывается беззвучно и по кругу прямо
@@ -176,7 +183,7 @@ fun TrashScreen(nav: Nav) {
         }
     }
 
-    viewer?.let { f -> FileViewer(f, null) { viewer = null } }
+    viewer?.let { (f, vName) -> FileViewer(f, vName) { viewer = null } }
 
     actionsFor?.let { ti ->
         AlertDialog(

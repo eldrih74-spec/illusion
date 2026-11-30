@@ -149,7 +149,7 @@ fun TgTopBar(
         ) { isSearch ->
             if (isSearch && onSearchQueryChange != null) {
                 val focusRequester = remember { FocusRequester() }
-                LaunchedEffect(Unit) { focusRequester.requestFocus() }
+                LaunchedEffect(Unit) { runCatching { focusRequester.requestFocus() } }
                 Row(
                     Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 4.dp),
                     verticalAlignment = Alignment.CenterVertically
@@ -382,15 +382,17 @@ fun IllusionAppear(
                             translationX = off.x * (1f - p)
                             translationY = off.y * (1f - p) + idleY
                             if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
-                                val blur = (1f - p) * 10f + 0.0001f
-                                renderEffect = android.graphics.RenderEffect
-                                    .createBlurEffect(blur, blur, android.graphics.Shader.TileMode.CLAMP)
-                                    .asComposeRenderEffect()
+                                val blur = (1f - p) * 10f
+                                renderEffect = if (blur > 0.2f && size.width > 0f && size.height > 0f) {
+                                    android.graphics.RenderEffect
+                                        .createBlurEffect(blur, blur, android.graphics.Shader.TileMode.CLAMP)
+                                        .asComposeRenderEffect()
+                                } else null
                             }
                         }
                     )
                     // Частицы-«эхо» акцентного цвета, растворяющиеся по пути к букве — ощущение собирающейся дымки.
-                    if (p < 1f) {
+                    if (p < 0.995f) {
                         Text(
                             text = c,
                             color = accentColor,
@@ -403,10 +405,12 @@ fun IllusionAppear(
                                 translationX = off.x * (1f - p) * 1.7f
                                 translationY = off.y * (1f - p) * 1.7f
                                 if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
-                                    val blur2 = (1f - p) * 14f + 0.0001f
-                                    renderEffect = android.graphics.RenderEffect
-                                        .createBlurEffect(blur2, blur2, android.graphics.Shader.TileMode.CLAMP)
-                                        .asComposeRenderEffect()
+                                    val blur2 = (1f - p) * 14f
+                                    renderEffect = if (blur2 > 0.2f && size.width > 0f && size.height > 0f) {
+                                        android.graphics.RenderEffect
+                                            .createBlurEffect(blur2, blur2, android.graphics.Shader.TileMode.CLAMP)
+                                            .asComposeRenderEffect()
+                                    } else null
                                 }
                             }
                         )
@@ -440,8 +444,8 @@ private val avatarPalette = listOf(
 
 fun avatarColor(id: String) = Color(avatarPalette[(id.hashCode() and 0x7fffffff) % avatarPalette.size])
 
-fun initials(name: String) = name.trim().split(" ").filter { it.isNotEmpty() }.take(2)
-    .joinToString("") { it.first().uppercase() }.ifEmpty { "?" }
+fun initials(name: String) = name.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }.take(2)
+    .joinToString("") { String(Character.toChars(it.codePointAt(0))).uppercase() }.ifEmpty { "?" }
 
 /** Кадры видео-аватарки (грузятся в фоне); null — нет видео или анимация выключена. */
 @Composable
@@ -449,9 +453,9 @@ fun rememberAnimAvatar(id: String): Avatars.AnimAvatar? {
     val v = Avatars.version[id] ?: 0
     val on = Avatars.animate
     val st = produceState(if (on) Avatars.cachedAnim(id) else null, id, v, on) {
-        value = if (on && Avatars.hasAnim(id)) withContext(Dispatchers.IO) { Avatars.loadAnim(id) } else null
+        value = if (on && Avatars.hasAnim(id)) withContext(Dispatchers.IO) { Avatars.loadAnim(id, v) } else null
     }
-    return st.value
+    return st.value?.takeIf { it.frames.isNotEmpty() }
 }
 
 @Composable
@@ -460,11 +464,11 @@ fun Avatar(name: String, id: String, size: Dp = 52.dp, online: Boolean = false, 
     val anim = rememberAnimAvatar(id)
     val photo = if (anim == null) Avatars.image(id) else null
     var viewing by remember { mutableStateOf(false) }
-    val canView = fullScreenView && (anim != null || photo != null)
+    val canView = fullScreenView && ((anim != null && anim.frames.isNotEmpty()) || photo != null)
     Box(Modifier.size(size).then(if (canView) Modifier.clickable { viewing = true } else Modifier)) {
-        if (anim != null) {
+        if (anim != null && anim.frames.isNotEmpty()) {
             val frame by produceState(0, anim) {
-                val d = (1000L / anim.fps).coerceAtLeast(16L)
+                val d = (1000L / anim.fps.coerceAtLeast(1)).coerceAtLeast(16L)
                 while (true) { delay(d); value = (value + 1) % anim.frames.size }
             }
             Image(anim.frames[frame.coerceIn(0, anim.frames.lastIndex)], null, contentScale = ContentScale.Crop,
@@ -492,14 +496,18 @@ fun AvatarViewerDialog(anim: Avatars.AnimAvatar?, photo: ImageBitmap?, onDismiss
             val zoomMod = Modifier.fillMaxSize()
                 .pointerInput(Unit) {
                     detectTransformGestures { _, pan, zoom, _ ->
+                        if (!zoom.isFinite() || zoom <= 0f) return@detectTransformGestures
                         scale = (scale * zoom).coerceIn(1f, 6f)
-                        if (scale > 1f) { ox += pan.x; oy += pan.y } else { ox = 0f; oy = 0f }
+                        if (scale > 1f) {
+                            if (pan.x.isFinite()) ox += pan.x
+                            if (pan.y.isFinite()) oy += pan.y
+                        } else { ox = 0f; oy = 0f }
                     }
                 }
                 .graphicsLayer { scaleX = scale; scaleY = scale; translationX = ox; translationY = oy }
-            if (anim != null) {
+            if (anim != null && anim.frames.isNotEmpty()) {
                 val frame by produceState(0, anim) {
-                    val d = (1000L / anim.fps).coerceAtLeast(16L)
+                    val d = (1000L / anim.fps.coerceAtLeast(1)).coerceAtLeast(16L)
                     while (true) { delay(d); value = (value + 1) % anim.frames.size }
                 }
                 Image(anim.frames[frame.coerceIn(0, anim.frames.lastIndex)], null, contentScale = ContentScale.Fit, modifier = zoomMod)
@@ -586,7 +594,9 @@ fun ColorPickerDialog(initial: Int, onDismiss: () -> Unit, onPick: (Int) -> Unit
                         if (hex.length == 6) {
                             val arr = FloatArray(3)
                             android.graphics.Color.colorToHSV(android.graphics.Color.parseColor("#$hex"), arr)
-                            h = arr[0]; sat = arr[1]; v = arr[2]
+                            h = arr[0].coerceIn(0f, 360f)
+                            sat = arr[1].coerceIn(0f, 1f)
+                            v = arr[2].coerceIn(0f, 1f)
                         }
                     },
                     label = { Text("HEX") }, prefix = { Text("#") }, singleLine = true
@@ -625,7 +635,7 @@ private fun ColorWheel(hue: Float, sat: Float, size: Dp = 220.dp, onPick: (Float
                     val dx = pos.x - cx
                     val dy = pos.y - cy
                     val r = sqrt(dx * dx + dy * dy).coerceAtMost(radius)
-                    val angle = (atan2(dy, dx) * 180f / kotlin.math.PI.toFloat() + 360f) % 360f
+                    val angle = ((atan2(dy, dx) * 180f / kotlin.math.PI.toFloat() + 360f) % 360f).coerceIn(0f, 359.999f)
                     onPick(angle, (r / radius).coerceIn(0f, 1f))
                 }
                 awaitEachGesture {
@@ -636,20 +646,22 @@ private fun ColorWheel(hue: Float, sat: Float, size: Dp = 220.dp, onPick: (Float
             }
     ) {
         Image(bitmap, null, Modifier.fillMaxSize().clip(CircleShape))
-        val cx = layoutSize.width / 2f
-        val cy = layoutSize.height / 2f
-        val radius = minOf(cx, cy)
-        val angleRad = hue * (kotlin.math.PI.toFloat() / 180f)
-        val r = sat * radius
-        val mx = (cx + r * cos(angleRad)).roundToInt()
-        val my = (cy + r * sin(angleRad)).roundToInt()
-        Box(
-            Modifier
-                .offset { IntOffset(mx - markerPxHalf, my - markerPxHalf) }
-                .size(markerDp)
-                .clip(CircleShape)
-                .border(2.dp, Color.White, CircleShape)
-        )
+        if (layoutSize.width > 0 && layoutSize.height > 0) {
+            val cx = layoutSize.width / 2f
+            val cy = layoutSize.height / 2f
+            val radius = minOf(cx, cy)
+            val angleRad = hue.coerceIn(0f, 360f) * (kotlin.math.PI.toFloat() / 180f)
+            val r = sat.coerceIn(0f, 1f) * radius
+            val mx = (cx + r * cos(angleRad)).roundToInt()
+            val my = (cy + r * sin(angleRad)).roundToInt()
+            Box(
+                Modifier
+                    .offset { IntOffset(mx - markerPxHalf, my - markerPxHalf) }
+                    .size(markerDp)
+                    .clip(CircleShape)
+                    .border(2.dp, Color.White, CircleShape)
+            )
+        }
     }
 }
 
@@ -665,7 +677,7 @@ private fun buildHueSatWheel(sizePx: Int): ImageBitmap {
             val dy = y + 0.5f - center
             val r = sqrt(dx * dx + dy * dy)
             pixels[y * sizePx + x] = if (r > center) 0 else {
-                hsv[0] = (atan2(dy, dx) * 180f / kotlin.math.PI.toFloat() + 360f) % 360f
+                hsv[0] = ((atan2(dy, dx) * 180f / kotlin.math.PI.toFloat() + 360f) % 360f).coerceIn(0f, 359.999f)
                 hsv[1] = (r / center).coerceIn(0f, 1f)
                 android.graphics.Color.HSVToColor(hsv)
             }
@@ -694,6 +706,6 @@ fun formatTime(ts: Long): String {
 }
 
 fun formatDuration(ms: Long): String {
-    val sec = ms / 1000
+    val sec = (ms / 1000).coerceAtLeast(0L)
     return "%d:%02d".format(sec / 60, sec % 60)
 }

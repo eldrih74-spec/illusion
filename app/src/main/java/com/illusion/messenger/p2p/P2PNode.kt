@@ -21,6 +21,7 @@ import com.illusion.messenger.data.Group
 import com.illusion.messenger.data.MsgKind
 import com.illusion.messenger.data.MsgStatus
 import com.illusion.messenger.data.Store
+import com.illusion.messenger.data.TRASH_ID
 import com.illusion.messenger.i18n.Strings
 import com.illusion.messenger.notify.Notifier
 import com.illusion.messenger.security.Identity
@@ -60,17 +61,27 @@ import javax.crypto.spec.SecretKeySpec
 data class NearbyPeer(val serviceName: String, val id: String, val name: String, val host: String, val port: Int)
 
 /** Канал связи: TCP (Wi‑Fi, Wi‑Fi Direct, VPN) или Bluetooth RFCOMM. Протокол поверх одинаковый. */
-class Conn(val input: InputStream, val output: OutputStream, val remote: String?, private val closer: () -> Unit) {
+class Conn(
+    val input: InputStream,
+    val output: OutputStream,
+    val remote: String?,
+    private val closer: () -> Unit,
+    val onAuthenticated: () -> Unit = {}
+) {
     fun close() { runCatching { closer() } }
 
     companion object {
         fun of(s: Socket): Conn {
             s.tcpNoDelay = true
-            return Conn(s.getInputStream(), s.getOutputStream(), s.inetAddress?.hostAddress) { s.close() }
+            s.keepAlive = true
+            runCatching { s.soTimeout = 15_000 }
+            return Conn(s.getInputStream(), s.getOutputStream(), s.inetAddress?.hostAddress, { s.close() }) {
+                runCatching { s.soTimeout = 0 }
+            }
         }
         @SuppressLint("MissingPermission")
         fun of(s: BluetoothSocket): Conn =
-            Conn(s.inputStream, s.outputStream, "bt:" + s.remoteDevice.address) { s.close() }
+            Conn(s.inputStream, s.outputStream, "bt:" + s.remoteDevice.address, { s.close() })
     }
 }
 
@@ -101,6 +112,7 @@ class P2PNode(private val context: Context, private val store: Store, private va
         val EMOJI_RE = Regex(":([a-z0-9_]{2,32}):")
         fun b64(b: ByteArray): String = Base64.encodeToString(b, Base64.NO_WRAP)
         fun unb64(s: String): ByteArray = Base64.decode(s, Base64.NO_WRAP)
+        fun tryUnb64(s: String): ByteArray? = if (s.isEmpty()) null else runCatching { Base64.decode(s, Base64.NO_WRAP) }.getOrNull()
     }
 
     private val io = Executors.newCachedThreadPool()
@@ -209,15 +221,23 @@ class P2PNode(private val context: Context, private val store: Store, private va
     }
 
     @SuppressLint("MissingPermission")
-    private fun openBt(mac: String): Session? = try {
-        val dev = btAdapter()?.getRemoteDevice(mac) ?: throw IOException("no bluetooth")
-        val sock = dev.createInsecureRfcommSocketToServiceRecord(BT_UUID)
-        sock.connect()
-        val s = Session(Conn.of(sock), incoming = false)
-        io.execute { s.run() }
-        if (s.ready.await(20, TimeUnit.SECONDS) && s.authenticated) s else null
-    } catch (e: Exception) {
-        Log.w(TAG, "bt connect $mac failed: ${e.message}"); null
+    private fun openBt(mac: String): Session? {
+        var sock: BluetoothSocket? = null
+        return try {
+            val dev = btAdapter()?.getRemoteDevice(mac) ?: throw IOException("no bluetooth")
+            sock = dev.createInsecureRfcommSocketToServiceRecord(BT_UUID)
+            sock.connect()
+            val s = Session(Conn.of(sock), incoming = false)
+            io.execute { s.run() }
+            when {
+                !s.ready.await(20, TimeUnit.SECONDS) -> { s.close(); null }
+                !s.authenticated -> { s.close(); null }
+                else -> s
+            }
+        } catch (e: Exception) {
+            runCatching { sock?.close() }
+            Log.w(TAG, "bt connect $mac failed: ${e.message}"); null
+        }
     }
 
     fun connectBluetooth(mac: String, done: (String?) -> Unit) {
@@ -366,13 +386,13 @@ class P2PNode(private val context: Context, private val store: Store, private va
             if (host != null && host.startsWith("bt:")) { if (btAllowed()) openBt(host.removePrefix("bt:")) }
             else if (host != null) openSession(host, p.port)
             // Напрямую не вышло (другая сеть, мобильный интернет) — через посредника
-            if (sessions[peerId]?.alive != true && relay.enabled && relay.status == "online") openRelay(peerId)
+            if (sessions[peerId]?.alive != true && relay.enabled && relay.isOnlineState) openRelay(peerId)
         } finally { connecting.remove(peerId) }
         return sessions[peerId]?.takeIf { it.alive }
     }
 
     private fun retryAll() {
-        val msgs = store.messages.toList()
+        val msgs = store.messagesSnapshot()
         val direct = msgs.filter { it.outgoing && it.status == MsgStatus.PENDING && !store.isGroup(it.peerId) }.map { it.peerId }
         val group = msgs.filter { it.pendingTo.isNotEmpty() && relayAllowed(it) }.flatMap { it.pendingTo }
         val queued = outbox.filterValues { it.isNotEmpty() }.keys
@@ -386,14 +406,7 @@ class P2PNode(private val context: Context, private val store: Store, private va
             runCatching { s.send(avatarHashMsg()) }   // старые версии просто проигнорируют
             runCatching { s.send(badgeHashMsg()) }
             runCatching { s.send(pbgHashMsg()) }
-            outbox[pid]?.let { q ->
-                while (true) {
-                    val o = q.peek() ?: break
-                    if (o.has("gid") && s.version < 3) { q.poll(); continue }
-                    try { s.send(o); q.poll() } catch (e: Exception) { break }
-                }
-            }
-            val msgs = store.messages.toList()
+            val msgs = store.messagesSnapshot()
             // Обмен знаниями «кто уже получил» — меньше повторов, и автор видит ✓✓, даже если доставил не он
             if (s.version >= 4) {
                 val items = JSONArray()
@@ -407,8 +420,19 @@ class P2PNode(private val context: Context, private val store: Store, private va
                     }
                 if (items.length() > 0) runCatching { s.send(JSONObject().put("t", "ghave").put("items", items)) }
             }
+            // Сначала доставляем отложенные сообщения, затем накопленные служебные команды (read/edit/del),
+            // чтобы получатель не получил отметку/удаление раньше самого сообщения.
             msgs.filter { it.peerId == pid && it.outgoing && it.status == MsgStatus.PENDING }.forEach { deliver(it) }
             msgs.filter { pid in it.pendingTo && relayAllowed(it) }.forEach { deliverGroupTo(it.id, pid) }
+            outbox[pid]?.let { q ->
+                synchronized(q) {
+                    while (true) {
+                        val o = q.peek() ?: break
+                        if (o.has("gid") && s.version < 3) { q.poll(); continue }
+                        try { s.send(o); q.poll() } catch (e: Exception) { break }
+                    }
+                }
+            }
         }
     }
 
@@ -463,7 +487,7 @@ class P2PNode(private val context: Context, private val store: Store, private va
     private fun badgeHashMsg() = JSONObject().put("t", "badge_h").put("h", IllusionApp.instance.themes.badgeHash(store.myId))
     private fun badgeMsg(): JSONObject {
         val themes = IllusionApp.instance.themes
-        val b = themes.badges[store.myId]
+        val b = themes.myBadgeSnapshot(store.myId)
         val img = themes.badgeImageBytes(store.myId)
         return JSONObject().put("t", "badge")
             .put("emoji", b?.emoji ?: "")
@@ -478,7 +502,7 @@ class P2PNode(private val context: Context, private val store: Store, private va
     private fun pbgHashMsg() = JSONObject().put("t", "pbg_h").put("h", IllusionApp.instance.themes.profileBgHash(store.myId))
     private fun pbgMsg(): JSONObject {
         val themes = IllusionApp.instance.themes
-        val b = themes.profileBgs[store.myId]
+        val b = themes.myProfileBgSnapshot(store.myId)
         val img = themes.profileBgImageBytes(store.myId)
         val vid = themes.profileBgVideoBytes(store.myId)
         return JSONObject().put("t", "pbg")
@@ -543,7 +567,7 @@ class P2PNode(private val context: Context, private val store: Store, private va
         }
         if (m.kind == MsgKind.TEXT) {
             val em = JSONObject()
-            val mine = store.emojis.toList()
+            val mine = store.emojisSnapshot()
             EMOJI_RE.findAll(m.text).map { it.groupValues[1] }.toSet().forEach { code ->
                 mine.firstOrNull { it.code == code }?.let { e ->
                     val f = store.media(e.file)
@@ -564,7 +588,9 @@ class P2PNode(private val context: Context, private val store: Store, private va
                 if (runCatching { s.send(o) }.isSuccess) return@execute
             }
             if (queueIfOffline) {
-                outbox.getOrPut(peerId) { ConcurrentLinkedQueue() }.add(o)
+                val q = outbox.getOrPut(peerId) { ConcurrentLinkedQueue() }
+                q.add(o)
+                while (q.size > 500) q.poll()
                 sessionFor(peerId)
             }
         }
@@ -727,27 +753,30 @@ class P2PNode(private val context: Context, private val store: Store, private va
     }
 
     private fun onGroupInfo(pid: String, m: JSONObject) {
-        val gid = m.getString("gid")
-        if (!store.isGroup(gid)) return
+        val gid = m.optString("gid").trim()
+        if (!store.isGroup(gid) || store.isTombstoned(gid)) return
         val existing = store.group(gid)
         if (existing != null && pid !in existing.members) return
         val arr = m.optJSONArray("members") ?: return
-        val list = (0 until arr.length()).map { arr.getJSONObject(it) }
-        val ids = list.map { it.getString("id") }
+        val list = (0 until arr.length()).mapNotNull { arr.optJSONObject(it) }
+        val ids = list.map { it.optString("id").trim() }
+            .filter { it.isNotEmpty() && !store.isGroup(it) && it != TRASH_ID }
+            .distinct()
         if (pid !in ids && existing == null) return
         for (o in list) {
-            val id = o.getString("id")
-            if (id == store.myId) continue
+            val id = o.optString("id").trim()
+            if (id.isEmpty() || id == store.myId || store.isGroup(id) || id == TRASH_ID) continue
             val known = store.peer(id)
+            val port = o.optInt("port", PORT).takeIf { it in 1..65535 } ?: PORT
             store.touchPeer(id,
                 if (known == null || id == pid) o.optString("name").take(40).ifEmpty { null } else null,
-                if (known?.host == null) o.optString("host").ifEmpty { null } else null,
-                if (known == null) o.optInt("port", PORT) else null,
+                if (known?.host == null) o.optString("host").take(64).ifEmpty { null } else null,
+                if (known == null) port else null,
                 o.optString("ik").ifEmpty { null },
                 contact = false)
         }
         // Удалять участников может только создатель; остальные могут только добавлять
-        val owner = existing?.owner ?: m.optString("owner", pid)
+        val owner = existing?.owner ?: m.optString("owner", pid).ifBlank { pid }
         val finalIds = if (existing == null || pid == owner) ids else (existing.members + ids).distinct()
         val name = m.optString("name").take(40).ifEmpty { existing?.name ?: "Group" }
         val dis = m.optInt("dis", existing?.disappearSec ?: 0).coerceIn(0, MAX_TTL_SEC)
@@ -813,8 +842,9 @@ class P2PNode(private val context: Context, private val store: Store, private va
                 if (h.optString("t") != "hello") throw IOException("bad hello")
                 version = h.optInt("v", 1)
                 if (version < MIN_PROTOCOL) throw IOException("peer uses old protocol v$version")
-                val pid = h.getString("id")
-                if (pid == store.myId) throw IOException("connected to self")
+                val pid = h.optString("id").trim()
+                if (pid.isEmpty() || pid == store.myId || store.isGroup(pid) || pid == TRASH_ID)
+                    throw IOException("bad peer id")
                 val theirEpk = unb64(h.getString("pk"))
                 val theirIk = unb64(h.getString("ik"))
 
@@ -835,28 +865,40 @@ class P2PNode(private val context: Context, private val store: Store, private va
                     throw IOException("identity key changed for $pid")
                 }
                 authenticated = true
+                conn.onAuthenticated()
                 peerIk = ikB64
 
                 val initiator = if (incoming) pid else store.myId
                 val preferred = minOf(pid, store.myId)
-                val existing = sessions[pid]
-                if (existing != null && existing.alive && existing !== this && initiator != preferred) {
+                var replaced: Session? = null
+                var rejected = false
+                synchronized(sessions) {
+                    val existing = sessions[pid]
+                    if (existing != null && existing.alive && existing !== this && initiator != preferred) {
+                        rejected = true
+                    } else {
+                        sessions[pid] = this
+                        replaced = existing?.takeIf { it !== this }
+                    }
+                }
+                if (rejected) {
                     peerId = pid
                     return
                 }
                 peerId = pid
-                sessions[pid] = this
                 registeredId = pid
-                if (existing != null && existing !== this) existing.close()
+                replaced?.close()
 
-                store.touchPeer(pid, h.optString("name", "?").take(40), conn.remote, h.optInt("port", PORT), ikB64,
+                // Не перетираем сохранённый LAN/VPN хост Bluetooth-адресом bt:...
+                val remoteHost = conn.remote?.takeIf { !it.startsWith("bt:") || store.peer(pid)?.host == null }
+                store.touchPeer(pid, h.optString("name", "?").take(40), remoteHost, h.optInt("port", PORT), ikB64,
                     contact = store.peer(pid)?.contact ?: true)
                 store.setOnline(pid, true)
                 ready.countDown()
                 onConnected(pid)
 
                 while (alive) handle(pid, receive())
-            } catch (e: Exception) {
+            } catch (e: Throwable) {
                 if (failReason == null) failReason = e.message ?: e.javaClass.simpleName
                 Log.i(TAG, "session closed: ${e.message}")
             } finally {
@@ -879,9 +921,10 @@ class P2PNode(private val context: Context, private val store: Store, private va
             val t = m.optString("t")
             when (t) {
                 "msg" -> {
-                    val id = m.getString("id")
+                    val id = m.optString("id").trim()
+                    if (id.isEmpty()) return
                     val gid = m.optString("gid", "")
-                    val author = if (gid.isEmpty()) pid else m.optString("author", pid)
+                    val author = if (gid.isEmpty()) pid else m.optString("author", pid).ifBlank { pid }
                     var chatId: String? = pid
                     if (gid.isNotEmpty()) {
                         // Удалённая группа или я из неё вышел — подтверждаем, чтобы пересыльщик успокоился, и молча игнорируем
@@ -890,7 +933,11 @@ class P2PNode(private val context: Context, private val store: Store, private va
                             send(JSONObject().put("t", "ack").put("id", id)); return
                         }
                         chatId = when {
-                            g == null -> { store.upsertGroup(Group(gid, "…", author, listOf(author, pid, store.myId).distinct())); gid }
+                            g == null -> {
+                                if (author.isBlank() || store.isGroup(author) || author == TRASH_ID) return
+                                store.upsertGroup(Group(gid, "…", author, listOf(author, pid, store.myId).distinct()))
+                                gid
+                            }
                             pid in g.members && author in g.members -> gid
                             else -> null      // список участников ещё не обновился — пусть пришлют позже
                         }
@@ -898,10 +945,13 @@ class P2PNode(private val context: Context, private val store: Store, private va
                     }
                     if (store.knows(id)) { send(JSONObject().put("t", "ack").put("id", id)); return }
 
-                    val kind = runCatching { MsgKind.valueOf(m.getString("kind")) }.getOrDefault(MsgKind.TEXT)
+                    val kind = runCatching { MsgKind.valueOf(m.optString("kind", "TEXT")) }.getOrDefault(MsgKind.TEXT)
                         .let { if (it == MsgKind.CALL) MsgKind.TEXT else it }
                     val mediaB64 = m.optString("media", "")
-                    val mediaBytes = if (mediaB64.isNotEmpty()) unb64(mediaB64) else null
+                    val mediaBytes = if (mediaB64.isNotEmpty()) {
+                        if (mediaB64.length > MAX_MEDIA * 4 / 3 + 32) return
+                        tryUnb64(mediaB64)?.takeIf { it.size <= MAX_MEDIA } ?: return
+                    } else null
                     val text = m.optString("text", "").take(20_000)
                     val fname = m.optString("fname", "").replace('/', '_').replace('\\', '_').take(120).ifEmpty { null }
                     val reply = m.optString("reply", "").ifEmpty { null }
@@ -914,22 +964,26 @@ class P2PNode(private val context: Context, private val store: Store, private va
                     if (gid.isNotEmpty()) {
                         // Подлинность: подпись автора. Без подписи принимаем только от самого автора (версия 1.2).
                         val ok = if (sig == null) author == pid else {
-                            val ik = if (author == pid) peerIk else store.peer(author)?.identityKey
-                            ik != null && Identity.verify(unb64(ik),
-                                groupSigData(gid, id, author, ts, kind.name, text, fname, reply, ttl, mediaBytes), unb64(sig))
+                            val ikBytes = (if (author == pid) peerIk else store.peer(author)?.identityKey)?.let { tryUnb64(it) }
+                            val sigBytes = tryUnb64(sig)
+                            ikBytes != null && sigBytes != null && Identity.verify(ikBytes,
+                                groupSigData(gid, id, author, ts, kind.name, text, fname, reply, ttl, mediaBytes), sigBytes)
                         }
                         if (!ok) { Log.w(TAG, "group msg $id: bad signature (author=$author via=$pid)"); return }
                     }
+                    if (received.size > 5000) received.clear()
                     if (!received.add(id)) { send(JSONObject().put("t", "ack").put("id", id)); return }
 
                     val ext = m.optString("ext", "bin").filter { it.isLetterOrDigit() }.take(8)
                     val file = mediaBytes?.let { store.saveMedia(it, ext) }
                     m.optJSONObject("emojis")?.let { eo ->
-                        eo.keys().forEach { code -> if (CODE_RE.matches(code)) store.importEmojiIfMissing(code, unb64(eo.getString(code))) }
+                        eo.keys().forEach { code ->
+                            if (CODE_RE.matches(code)) tryUnb64(eo.optString(code))?.let { store.importEmojiIfMissing(code, it) }
+                        }
                     }
                     // Кому я помогу доставить (только подписанные сообщения, если пересылка включена)
                     val relayTo = if (gid.isEmpty() || sig == null || !relayEnabled || now - ts > RELAY_WINDOW_MS) emptyList() else {
-                        val seen = m.optJSONArray("seen")?.let { a -> (0 until a.length()).map { a.getString(it) } }?.toSet() ?: emptySet()
+                        val seen = m.optJSONArray("seen")?.let { a -> (0 until a.length()).mapNotNull { a.optString(it).ifEmpty { null } } }?.toSet() ?: emptySet()
                         (store.group(gid)?.members ?: emptyList()).filter { it != store.myId && it != author && it != pid && it !in seen }
                     }
                     val cid = chatId!!
@@ -943,7 +997,7 @@ class P2PNode(private val context: Context, private val store: Store, private va
                         val visible = store.appForeground && store.activeChat == cid
                         if (!visible) {
                             store.incUnread(cid)
-                            val s = Strings(IllusionApp.instance.langs.current.strings)
+                            val s = IllusionApp.instance.langs.currentStringsSnapshot()
                             val title = if (gid.isNotEmpty()) store.chatName(cid) + " · " + (store.peer(author)?.name ?: "?")
                                         else store.peer(pid)?.name ?: "?"
                             Notifier.message(context, cid, title, preview(msg, s))
@@ -957,40 +1011,55 @@ class P2PNode(private val context: Context, private val store: Store, private va
                         val msg = store.message(item.optString("id")) ?: continue
                         val g = store.group(msg.peerId) ?: continue
                         if (pid !in g.members) continue
-                        val have = item.optJSONArray("have")?.let { h -> (0 until h.length()).map { h.getString(it) } } ?: continue
+                        val have = item.optJSONArray("have")?.let { h ->
+                            (0 until h.length()).mapNotNull { h.optString(it).ifEmpty { null } }
+                        } ?: continue
                         store.markHave(msg.id, have.filter { it in g.members })
                     }
                 }
                 "ack" -> {
-                    val id = m.getString("id")
-                    val msg = store.message(id)
-                    if (msg != null && store.isGroup(msg.peerId)) store.markHave(id, listOf(pid))
-                    else store.updateStatus(id, MsgStatus.DELIVERED)
+                    val id = m.optString("id")
+                    if (id.isEmpty()) return
+                    val msg = store.message(id) ?: return
+                    if (store.isGroup(msg.peerId)) {
+                        val members = store.group(msg.peerId)?.members ?: return
+                        if (pid in members) store.markHave(id, listOf(pid))
+                    } else if (msg.peerId == pid) {
+                        store.updateStatus(id, MsgStatus.DELIVERED)
+                    }
                 }
-                "read" -> m.optJSONArray("ids")?.let { a -> for (i in 0 until a.length()) store.updateStatus(a.getString(i), MsgStatus.READ) }
+                "read" -> m.optJSONArray("ids")?.let { a ->
+                    for (i in 0 until a.length()) {
+                        val rid = a.optString(i)
+                        if (rid.isNotEmpty() && store.message(rid)?.peerId == pid) {
+                            store.updateStatus(rid, MsgStatus.READ)
+                        }
+                    }
+                }
                 "react" -> {
                     val chat = chatOf(pid, m) ?: return
-                    val id = m.getString("id")
-                    if (store.message(id)?.peerId == chat) store.setReaction(id, pid, m.optString("e").take(16).ifEmpty { null })
+                    val id = m.optString("id")
+                    if (id.isNotEmpty() && store.message(id)?.peerId == chat)
+                        store.setReaction(id, pid, m.optString("e").take(16).ifEmpty { null })
                 }
                 "edit" -> {
                     val chat = chatOf(pid, m) ?: return
-                    val id = m.getString("id")
-                    val msg = store.message(id)
+                    val id = m.optString("id")
+                    val msg = if (id.isEmpty()) null else store.message(id)
                     if (msg != null && msg.peerId == chat && !msg.outgoing && (chat == pid || msg.sender == pid))
                         store.editMessage(id, m.optString("text").take(20_000))
                 }
                 "del" -> {
                     val chat = chatOf(pid, m) ?: return
-                    val id = m.getString("id")
-                    val msg = store.message(id)
+                    val id = m.optString("id")
+                    val msg = if (id.isEmpty()) null else store.message(id)
                     if (msg != null && msg.peerId == chat && (chat == pid || msg.sender == pid)) store.deleteMessage(id)
                 }
                 "pin" -> {
                     val chat = chatOf(pid, m) ?: return
                     val id = m.optString("id")
                     // Закрепить можно только сообщение из этого же чата
-                    val msg = store.message(id)
+                    val msg = if (id.isEmpty()) null else store.message(id)
                     if (id.isNotEmpty() && (msg == null || msg.peerId == chat)) store.setPinned(chat, id, m.optBoolean("on", true))
                 }
                 "typing" -> {
@@ -998,7 +1067,7 @@ class P2PNode(private val context: Context, private val store: Store, private va
                     store.ui {
                         store.typing[chat] = System.currentTimeMillis()
                         store.typingWho[chat] = store.peer(pid)?.name ?: "?"
-                    store.typingAct[chat] = m.optString("act", "typing").takeIf { it in ACTIVITIES } ?: "typing"
+                        store.typingAct[chat] = m.optString("act", "typing").takeIf { it in ACTIVITIES } ?: "typing"
                     }
                 }
                 "timer" -> store.updatePeer(pid) { it.copy(disappearSec = m.optInt("sec").coerceIn(0, MAX_TTL_SEC)) }
@@ -1025,8 +1094,8 @@ class P2PNode(private val context: Context, private val store: Store, private va
                     val a = m.optString("anim")
                     when {
                         d.isEmpty() && a.isEmpty() -> Avatars.remove(pid)
-                        a.isNotEmpty() && a.length <= Avatars.MAX_ANIM_BYTES * 4 / 3 + 16 -> runCatching { Avatars.saveAnim(pid, unb64(a)) }
-                        d.isNotEmpty() && d.length <= Avatars.MAX_BYTES * 4 / 3 + 16 -> runCatching { Avatars.save(pid, unb64(d)) }
+                        a.isNotEmpty() && a.length <= Avatars.MAX_ANIM_BYTES * 4 / 3 + 16 -> tryUnb64(a)?.let { runCatching { Avatars.saveAnim(pid, it) } }
+                        d.isNotEmpty() && d.length <= Avatars.MAX_BYTES * 4 / 3 + 16 -> tryUnb64(d)?.let { runCatching { Avatars.save(pid, it) } }
                     }
                 }
                 "badge_h" -> {
@@ -1041,7 +1110,7 @@ class P2PNode(private val context: Context, private val store: Store, private va
                     val themes = IllusionApp.instance.themes
                     val emoji = m.optString("emoji").ifEmpty { null }
                     val imgB64 = m.optString("image")
-                    val img = if (imgB64.isNotEmpty() && imgB64.length <= 400 * 1024 * 4 / 3 + 16) runCatching { unb64(imgB64) }.getOrNull() else null
+                    val img = if (imgB64.isNotEmpty() && imgB64.length <= 400 * 1024 * 4 / 3 + 16) tryUnb64(imgB64) else null
                     themes.receivePeerBadge(pid, if (img == null) emoji else null, img)
                 }
                 "pbg_h" -> {
@@ -1058,8 +1127,8 @@ class P2PNode(private val context: Context, private val store: Store, private va
                     val icon = m.optString("icon").ifEmpty { null }
                     val imgB64 = m.optString("image")
                     val vidB64 = m.optString("video")
-                    val img = if (imgB64.isNotEmpty() && imgB64.length <= 3 * 1024 * 1024 * 4 / 3 + 16) runCatching { unb64(imgB64) }.getOrNull() else null
-                    val vid = if (vidB64.isNotEmpty() && vidB64.length <= 8 * 1024 * 1024 * 4 / 3 + 16) runCatching { unb64(vidB64) }.getOrNull() else null
+                    val img = if (imgB64.isNotEmpty() && imgB64.length <= 3 * 1024 * 1024 * 4 / 3 + 16) tryUnb64(imgB64) else null
+                    val vid = if (vidB64.isNotEmpty() && vidB64.length <= 8 * 1024 * 1024 * 4 / 3 + 16) tryUnb64(vidB64) else null
                     themes.receivePeerProfileBg(pid, mode, icon, img, vid)
                 }
                 else -> if (t.startsWith("call")) callHandler?.invoke(pid, m)

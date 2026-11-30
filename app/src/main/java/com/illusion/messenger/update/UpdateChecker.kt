@@ -2,6 +2,8 @@ package com.illusion.messenger.update
 
 import android.content.Context
 import android.content.Intent
+import android.os.Handler
+import android.os.Looper
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -30,11 +32,21 @@ object UpdateChecker {
     var availableUpdate by mutableStateOf<UpdateResult.Available?>(null)
         private set
 
+    @Volatile
+    private var latestAvailable: UpdateResult.Available? = null
+    private val main = Handler(Looper.getMainLooper())
     private val checkMutex = Mutex()
 
+    private fun setAvailable(v: UpdateResult.Available?) {
+        latestAvailable = v
+        if (Looper.myLooper() == Looper.getMainLooper()) availableUpdate = v
+        else main.post { availableUpdate = v }
+    }
+
     suspend fun check(): UpdateResult = withContext(Dispatchers.IO) {
+        var c: HttpURLConnection? = null
         try {
-            val c = (URL(BuildConfig.UPDATE_URL).openConnection() as HttpURLConnection).apply {
+            c = (URL(BuildConfig.UPDATE_URL).openConnection() as HttpURLConnection).apply {
                 connectTimeout = 8000; readTimeout = 8000
                 setRequestProperty("Accept", "application/vnd.github+json")
                 setRequestProperty("X-GitHub-Api-Version", "2022-11-28")
@@ -59,37 +71,49 @@ object UpdateChecker {
             var apkUrl: String? = null
             o.optJSONArray("assets")?.let { a ->
                 for (i in 0 until a.length()) {
-                    val asset = a.getJSONObject(i)
-                    if (asset.optString("name").endsWith(".apk")) { apkUrl = asset.getString("browser_download_url"); break }
+                    val asset = a.optJSONObject(i) ?: continue
+                    if (asset.optString("name").endsWith(".apk")) {
+                        apkUrl = asset.optString("browser_download_url").ifEmpty { null }
+                        break
+                    }
                 }
             }
             if (isNewer(tag, BuildConfig.VERSION_NAME)) UpdateResult.Available(tag, releaseUrl, apkUrl, o.optString("body"))
             else UpdateResult.UpToDate
         } catch (e: Exception) {
             checkViaWebRedirect() ?: UpdateResult.Failed(e.message ?: e.javaClass.simpleName)
+        } finally {
+            runCatching { c?.disconnect() }
         }
     }
 
     /** Запасной способ проверки релиза без GitHub REST API (через HTTP-редирект /releases/latest). */
-    private fun checkViaWebRedirect(): UpdateResult? = runCatching {
-        val repo = Regex("repos/([^/]+/[^/]+)/releases").find(BuildConfig.UPDATE_URL)?.groupValues?.getOrNull(1)
-            ?: return null
-        val conn = (URL("https://github.com/$repo/releases/latest").openConnection() as HttpURLConnection).apply {
-            requestMethod = "HEAD"
-            instanceFollowRedirects = false
-            connectTimeout = 8000; readTimeout = 8000
-            setRequestProperty("User-Agent", "Illusion-Android-App")
+    private fun checkViaWebRedirect(): UpdateResult? {
+        var conn: HttpURLConnection? = null
+        return try {
+            val repo = Regex("repos/([^/]+/[^/]+)/releases").find(BuildConfig.UPDATE_URL)?.groupValues?.getOrNull(1)
+                ?: return null
+            conn = (URL("https://github.com/$repo/releases/latest").openConnection() as HttpURLConnection).apply {
+                requestMethod = "HEAD"
+                instanceFollowRedirects = false
+                connectTimeout = 8000; readTimeout = 8000
+                setRequestProperty("User-Agent", "Illusion-Android-App")
+            }
+            val code = conn.responseCode
+            val loc = conn.getHeaderField("Location") ?: return null
+            if (code !in 300..399 || !loc.contains("/releases/tag/")) return null
+            val rawTag = loc.substringAfterLast("/releases/tag/").substringBefore('?').substringBefore('#')
+            val tag = rawTag.removePrefix("v").ifBlank { return null }
+            if (!isNewer(tag, BuildConfig.VERSION_NAME)) return UpdateResult.UpToDate
+            val releaseUrl = if (loc.startsWith("http")) loc else "https://github.com$loc"
+            val apkUrl = "https://github.com/$repo/releases/download/$rawTag/Illusion-$tag.apk"
+            UpdateResult.Available(tag, releaseUrl, apkUrl, "")
+        } catch (_: Exception) {
+            null
+        } finally {
+            runCatching { conn?.disconnect() }
         }
-        val code = conn.responseCode
-        val loc = conn.getHeaderField("Location") ?: return null
-        if (code !in 300..399 || !loc.contains("/releases/tag/")) return null
-        val rawTag = loc.substringAfterLast("/releases/tag/").substringBefore('?').substringBefore('#')
-        val tag = rawTag.removePrefix("v").ifBlank { return null }
-        if (!isNewer(tag, BuildConfig.VERSION_NAME)) return UpdateResult.UpToDate
-        val releaseUrl = if (loc.startsWith("http")) loc else "https://github.com$loc"
-        val apkUrl = "https://github.com/$repo/releases/download/$rawTag/Illusion-$tag.apk"
-        UpdateResult.Available(tag, releaseUrl, apkUrl, "")
-    }.getOrNull()
+    }
 
     fun isNewer(remote: String, local: String): Boolean {
         val r = remote.split('.', '-').mapNotNull { it.toIntOrNull() }
@@ -111,7 +135,7 @@ object UpdateChecker {
 
     fun dismiss(ctx: Context, version: String) {
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString("dismissed", version).apply()
-        if (availableUpdate?.version == version) availableUpdate = null
+        if (latestAvailable?.version == version) setAvailable(null)
     }
 
     fun clearDismissed(ctx: Context) {
@@ -119,7 +143,7 @@ object UpdateChecker {
     }
 
     fun hideBanner() {
-        availableUpdate = null
+        setAvailable(null)
     }
 
     fun notifiedVersion(ctx: Context): String? =
@@ -145,13 +169,13 @@ object UpdateChecker {
      * чтобы следующая попытка при возвращении в приложение или появлении сети сработала сразу.
      */
     suspend fun checkAndNotify(ctx: Context, force: Boolean = false): UpdateResult = checkMutex.withLock {
-        if (!force && !shouldAutoCheck(ctx)) return@withLock availableUpdate ?: UpdateResult.UpToDate
+        if (!force && !shouldAutoCheck(ctx)) return@withLock latestAvailable ?: UpdateResult.UpToDate
         val r = check()
         if (r !is UpdateResult.Failed) markChecked(ctx)
         when (r) {
             is UpdateResult.Available -> {
                 if (force || r.version != dismissedVersion(ctx)) {
-                    withContext(Dispatchers.Main) { availableUpdate = r }
+                    setAvailable(r)
                 }
                 if (r.version != notifiedVersion(ctx)) {
                     Notifier.updateAvailable(ctx, r.version, r.notes)
@@ -159,7 +183,7 @@ object UpdateChecker {
                 }
             }
             UpdateResult.UpToDate -> {
-                withContext(Dispatchers.Main) { availableUpdate = null }
+                setAvailable(null)
                 Notifier.cancelUpdate(ctx)
             }
             is UpdateResult.Failed -> Unit
@@ -169,18 +193,20 @@ object UpdateChecker {
 
     /** Скачивает .apk в кэш приложения, сообщая прогресс 0f..1f. null — ошибка сети или сервера. */
     suspend fun downloadApk(ctx: Context, url: String, onProgress: (Float) -> Unit): File? = withContext(Dispatchers.IO) {
+        var conn: HttpURLConnection? = null
+        val dir = File(ctx.cacheDir, "apk").apply { mkdirs() }
+        val tmp = File(dir, "illusion-update.apk.tmp")
+        val out = File(dir, "illusion-update.apk")
         try {
-            val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+            conn = (URL(url).openConnection() as HttpURLConnection).apply {
                 connectTimeout = 10_000; readTimeout = 20_000; instanceFollowRedirects = true
                 setRequestProperty("User-Agent", "Illusion-Android-App")
             }
             if (conn.responseCode !in 200..299) return@withContext null
             val total = conn.contentLengthLong
-            val dir = File(ctx.cacheDir, "apk").apply { mkdirs() }
             dir.listFiles()?.forEach { it.delete() }
-            val out = File(dir, "illusion-update.apk")
             conn.inputStream.use { inp ->
-                out.outputStream().use { os ->
+                tmp.outputStream().use { os ->
                     val buf = ByteArray(32 * 1024)
                     var read = 0L
                     while (true) {
@@ -188,21 +214,38 @@ object UpdateChecker {
                         if (n < 0) break
                         os.write(buf, 0, n)
                         read += n
-                        if (total > 0) onProgress((read.toFloat() / total).coerceIn(0f, 1f))
+                        if (total > 0) {
+                            val p = (read.toFloat() / total).coerceIn(0f, 1f)
+                            main.post { onProgress(p) }
+                        }
                     }
                 }
             }
+            if (tmp.length() <= 0L) {
+                tmp.delete()
+                return@withContext null
+            }
+            if (!tmp.renameTo(out)) {
+                tmp.copyTo(out, overwrite = true)
+                tmp.delete()
+            }
             out
-        } catch (e: Exception) { null }
+        } catch (_: Exception) {
+            runCatching { tmp.delete() }
+            null
+        } finally {
+            runCatching { conn?.disconnect() }
+        }
     }
 
     /** Открывает системный установщик для скачанного .apk. */
-    fun install(ctx: Context, file: File) {
+    fun install(ctx: Context, file: File): Boolean = runCatching {
         val uri = FileProvider.getUriForFile(ctx, ctx.packageName + ".files", file)
         val intent = Intent(Intent.ACTION_VIEW).apply {
             setDataAndType(uri, "application/vnd.android.package-archive")
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         ctx.startActivity(intent)
-    }
+        true
+    }.getOrDefault(false)
 }

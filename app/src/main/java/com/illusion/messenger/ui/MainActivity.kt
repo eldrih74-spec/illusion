@@ -186,11 +186,10 @@ class MainActivity : ComponentActivity() {
                         BackHandler(enabled = nav.stack.size > 1) { nav.back() }
                         // С другой вкладки «Назад» ведёт на «Чаты», как в Telegram
                         BackHandler(enabled = nav.stack.size == 1 && nav.top != Screen.Chats) { nav.tab(Screen.Chats) }
-                        val glass = rememberGlassState()
                         val showBar = nav.onTabRoot
                         Box(Modifier.fillMaxSize()) {
                         CompositionLocalProvider(LocalBottomInset provides if (showBar) (BOTTOM_BAR_HEIGHT + 40).dp else 0.dp) {
-                        Surface(Modifier.fillMaxSize().then(if (showBar) Modifier.glassSource(glass) else Modifier), color = Color(theme.background)) {
+                        Surface(Modifier.fillMaxSize(), color = Color(theme.background)) {
                           SwipeNavHost(nav) { sc ->
                             when (sc) {
                                 Screen.Chats -> ChatListScreen(nav)
@@ -229,7 +228,7 @@ class MainActivity : ComponentActivity() {
                         ) {
                             val unread = app.store.unread.filterKeys { !com.illusion.messenger.notify.Notifier.isMuted(it) }.values.sum()
                             Box(contentAlignment = Alignment.Center) {
-                                GlassBottomBar(glass, Tab.of(nav.top) ?: Tab.CHATS, unread) { tab ->
+                                GlassBottomBar(null, Tab.of(nav.top) ?: Tab.CHATS, unread) { tab ->
                                     if (nav.top != tab.screen) nav.tab(tab.screen)
                                 }
                             }

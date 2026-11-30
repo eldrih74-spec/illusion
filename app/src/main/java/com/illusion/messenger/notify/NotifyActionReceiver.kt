@@ -17,7 +17,11 @@ class NotifyActionReceiver : BroadcastReceiver() {
         when (intent.action) {
             Notifier.ACTION_REPLY -> {
                 val text = RemoteInput.getResultsFromIntent(intent)?.getCharSequence(Notifier.KEY_REPLY)?.toString()?.trim()
-                if (text.isNullOrEmpty()) return
+                val g = app.store.group(peerId)
+                if (text.isNullOrEmpty() || (g != null && g.left)) {
+                    Notifier.cancel(ctx, peerId)
+                    return
+                }
                 // Отправка ставится в очередь: если собеседник не в сети, сообщение уйдёт, когда он появится
                 app.node.send(peerId, MsgKind.TEXT, text)
                 markRead(app, peerId)
@@ -33,6 +37,6 @@ class NotifyActionReceiver : BroadcastReceiver() {
 
     private fun markRead(app: IllusionApp, peerId: String) {
         app.store.clearUnread(peerId)
-        app.node.markRead(peerId, app.store.messages.filter { it.peerId == peerId && !it.outgoing && it.status < MsgStatus.READ }.map { it.id })
+        app.node.markRead(peerId, app.store.messagesSnapshot().filter { it.peerId == peerId && !it.outgoing && it.status < MsgStatus.READ }.map { it.id })
     }
 }

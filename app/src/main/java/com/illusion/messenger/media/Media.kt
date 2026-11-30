@@ -20,19 +20,25 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 
 object Images {
-    private val cache = LruCache<String, ImageBitmap>(128)
+    // Лимит по весу в памяти (~32 МБ), а не по числу элементов — исключает OOM при пролистывании фото
+    private val cache = object : LruCache<String, ImageBitmap>(32 * 1024 * 1024) {
+        override fun sizeOf(key: String, value: ImageBitmap): Int =
+            (value.width.toLong() * value.height.toLong() * 4L).coerceIn(1L, Int.MAX_VALUE.toLong()).toInt()
+    }
 
-    fun load(file: File, max: Int): ImageBitmap? {
-        val key = "${file.absolutePath}:$max"
+    fun load(file: File, max: Int): ImageBitmap? = runCatching {
+        val limit = max.coerceAtLeast(16)
+        val key = "${file.absolutePath}:$limit"
         cache.get(key)?.let { return it }
         if (!file.exists()) return null
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(file.absolutePath, bounds)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
         var sample = 1
-        while (bounds.outWidth / (sample * 2) >= max && bounds.outHeight / (sample * 2) >= max) sample *= 2
+        while (maxOf(bounds.outWidth / (sample * 2), bounds.outHeight / (sample * 2)) >= limit) sample *= 2
         val bmp = BitmapFactory.decodeFile(file.absolutePath, BitmapFactory.Options().apply { inSampleSize = sample }) ?: return null
-        return bmp.asImageBitmap().also { cache.put(key, it) }
-    }
+        bmp.asImageBitmap().also { cache.put(key, it) }
+    }.getOrNull()
 
     fun videoThumb(file: File): ImageBitmap? {
         val key = "thumb:${file.absolutePath}"
@@ -41,7 +47,7 @@ object Images {
         return try {
             r.setDataSource(file.absolutePath)
             r.getFrameAtTime(0)?.asImageBitmap()?.also { cache.put(key, it) }
-        } catch (e: Exception) { null } finally { runCatching { r.release() } }
+        } catch (e: Throwable) { null } finally { runCatching { r.release() } }
     }
 
     fun durationMs(file: File): Long {
@@ -52,23 +58,36 @@ object Images {
         } catch (e: Exception) { 0L } finally { runCatching { r.release() } }
     }
 
+    private fun decodeDownsampledUri(ctx: Context, uri: Uri, maxDim: Int): Bitmap? {
+        val safeMax = maxDim.coerceAtLeast(1)
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        ctx.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+        var sample = 1
+        while (maxOf(bounds.outWidth / sample, bounds.outHeight / sample) > safeMax) sample *= 2
+        return ctx.contentResolver.openInputStream(uri)?.use {
+            BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = sample })
+        }
+    }
+
     /** Картинка из галереи → квадрат size×size (центр-кроп, с учётом поворота фото). */
     fun loadSquare(ctx: Context, uri: Uri, size: Int): Bitmap? {
+        val safeSize = size.coerceAtLeast(1)
         return try {
             val src: Bitmap = if (Build.VERSION.SDK_INT >= 28) {
                 ImageDecoder.decodeBitmap(ImageDecoder.createSource(ctx.contentResolver, uri)) { d, info, _ ->
                     d.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
                     val minSide = minOf(info.size.width, info.size.height)
-                    if (minSide > size * 2) d.setTargetSampleSize(minSide / size / 2 * 2)
+                    if (minSide > safeSize * 2) d.setTargetSampleSize((minSide / safeSize / 2 * 2).coerceAtLeast(1))
                 }
             } else {
-                @Suppress("DEPRECATION")
-                android.provider.MediaStore.Images.Media.getBitmap(ctx.contentResolver, uri)
+                decodeDownsampledUri(ctx, uri, safeSize * 2) ?: return null
             }
             val side = minOf(src.width, src.height)
+            if (side <= 0) return null
             val crop = Bitmap.createBitmap(src, (src.width - side) / 2, (src.height - side) / 2, side, side)
-            Bitmap.createScaledBitmap(crop, size, size, true)
-        } catch (e: Exception) { null }
+            Bitmap.createScaledBitmap(crop, safeSize, safeSize, true)
+        } catch (e: Throwable) { null }
     }
 
     /** Фото из галереи → JPEG, длинная сторона не больше max (поворот учитывается на Android 9+). */
@@ -83,16 +102,10 @@ object Images {
                 }
             }
         } else {
-            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            ctx.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
-            var sample = 1
-            while (maxOf(bounds.outWidth, bounds.outHeight) / sample > max) sample *= 2
-            ctx.contentResolver.openInputStream(uri)?.use {
-                BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = sample })
-            }
+            decodeDownsampledUri(ctx, uri, max)
         }
         bmp?.let { b -> ByteArrayOutputStream().also { b.compress(Bitmap.CompressFormat.JPEG, 85, it) }.toByteArray() }
-    } catch (e: Exception) { null }
+    } catch (e: Throwable) { null }
 
     fun displayName(ctx: Context, uri: Uri): String? = runCatching {
         ctx.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
@@ -100,9 +113,9 @@ object Images {
         }
     }.getOrNull()
 
-    /** Прочитать не больше limit байт; null, если файл больше. */
-    fun readLimited(ctx: Context, uri: Uri, limit: Long): ByteArray? {
-        val input = ctx.contentResolver.openInputStream(uri) ?: return null
+    /** Прочитать не больше limit байт; null, если файл больше или недоступен. */
+    fun readLimited(ctx: Context, uri: Uri, limit: Long): ByteArray? = runCatching {
+        val input = ctx.contentResolver.openInputStream(uri) ?: return@runCatching null
         input.use {
             val out = ByteArrayOutputStream()
             val buf = ByteArray(64 * 1024)
@@ -111,12 +124,12 @@ object Images {
                 val n = it.read(buf)
                 if (n < 0) break
                 total += n
-                if (total > limit) return null
+                if (total > limit) return@runCatching null
                 out.write(buf, 0, n)
             }
-            return out.toByteArray()
+            out.toByteArray()
         }
-    }
+    }.getOrNull()
 
     fun humanSize(bytes: Long): String = when {
         bytes >= 1024 * 1024 -> "%.1f MB".format(bytes / 1024f / 1024f)
@@ -139,10 +152,11 @@ class VoiceRecorder(private val ctx: Context) {
     private var file: File? = null
 
     fun start(): Boolean {
+        cancel()
+        val f = File(ctx.cacheDir, "voice_${System.currentTimeMillis()}.m4a")
+        @Suppress("DEPRECATION")
+        val r = if (Build.VERSION.SDK_INT >= 31) MediaRecorder(ctx) else MediaRecorder()
         return try {
-            val f = File(ctx.cacheDir, "voice_${System.currentTimeMillis()}.m4a")
-            @Suppress("DEPRECATION")
-            val r = if (Build.VERSION.SDK_INT >= 31) MediaRecorder(ctx) else MediaRecorder()
             r.setAudioSource(MediaRecorder.AudioSource.MIC)
             r.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
             r.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
@@ -154,22 +168,26 @@ class VoiceRecorder(private val ctx: Context) {
             rec = r; file = f
             true
         } catch (e: Exception) {
-            rec?.release(); rec = null; false
+            runCatching { r.release() }
+            f.delete()
+            rec = null; file = null
+            false
         }
     }
 
     fun stop(): File? {
         val r = rec ?: return null
         rec = null
-        return try { r.stop(); file } catch (e: Exception) { file?.delete(); null } finally { r.release() }
+        return try { r.stop(); file } catch (e: Exception) { file?.delete(); null } finally { runCatching { r.release() }; file = null }
     }
 
     fun cancel() {
         val r = rec ?: return
         rec = null
         runCatching { r.stop() }
-        r.release()
+        runCatching { r.release() }
         file?.delete()
+        file = null
     }
 }
 
@@ -191,16 +209,20 @@ object AudioPlayer {
         val same = current == file.absolutePath
         stop()
         if (same) return
+        val p = MediaPlayer()
         try {
-            val p = MediaPlayer()
             p.setDataSource(file.absolutePath)
             p.setOnCompletionListener { this@AudioPlayer.stop() }
+            p.setOnErrorListener { _, _, _ -> this@AudioPlayer.stop(); true }
             p.prepare()
             p.start()
             applySpeed(p)
             mp = p
             current = file.absolutePath
-        } catch (e: Exception) { stop() }
+        } catch (e: Exception) {
+            runCatching { p.release() }
+            stop()
+        }
     }
 
     /** Переключает общую скорость по кругу 1x → 1.5x → 2x → 1x и применяет сразу, если что-то играет. */

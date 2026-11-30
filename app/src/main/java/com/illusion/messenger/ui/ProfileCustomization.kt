@@ -1,9 +1,6 @@
 package com.illusion.messenger.ui
 
-import android.graphics.SurfaceTexture
-import android.media.MediaPlayer
 import android.net.Uri
-import android.view.TextureView
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -184,9 +181,7 @@ fun ProfileBackdrop(id: String, modifier: Modifier = Modifier, content: @Composa
             }
             "video" -> {
                 val file = themes.profileBgVideoFile(id)
-                // key(): если видео сменили, пока экран открыт, старый TextureView/MediaPlayer пересоздаётся с нуля —
-                // у AndroidView свой factory-блок выполняется один раз и не подхватил бы новый файл сам.
-                if (file != null) key(file.absolutePath) { LoopingVideoBg(file, Modifier.matchParentSize()) }
+                if (file != null) key(file.absolutePath) { InlineVideoPreview(file, Modifier.matchParentSize()) }
             }
         }
         content()
@@ -213,41 +208,7 @@ private fun IconPatternBg(icon: String, modifier: Modifier = Modifier) {
     }
 }
 
-/** Зацикленное фоновое видео без звука — как видео-обои профиля. */
-@Composable
-private fun LoopingVideoBg(file: File, modifier: Modifier = Modifier) {
-    val player = remember { MediaPlayer() }
-    DisposableEffect(player) { onDispose { runCatching { player.release() } } }
-    androidx.compose.ui.viewinterop.AndroidView(modifier = modifier, factory = { c ->
-        TextureView(c).apply {
-            val view = this
-            surfaceTextureListener = object : TextureView.SurfaceTextureListener {
-                override fun onSurfaceTextureAvailable(st: SurfaceTexture, w: Int, h: Int) {
-                    try {
-                        player.setDataSource(file.absolutePath)
-                        player.setSurface(android.view.Surface(st))
-                        player.isLooping = true
-                        player.setVolume(0f, 0f)
-                        player.setOnVideoSizeChangedListener { _, vw, vh -> cropVideoView(view, vw, vh) }
-                        player.setOnPreparedListener { it.start() }
-                        player.prepareAsync()
-                    } catch (e: Exception) {}
-                }
-                override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) {}
-                override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean = true
-                override fun onSurfaceTextureUpdated(st: SurfaceTexture) {}
-            }
-        }
-    })
-}
-
-private fun cropVideoView(v: TextureView, vw: Int, vh: Int) {
-    if (vw <= 0 || vh <= 0 || v.width == 0 || v.height == 0) return
-    val viewW = v.width.toFloat()
-    val viewH = v.height.toFloat()
-    val scale = maxOf(viewW / vw, viewH / vh)
-    v.setTransform(android.graphics.Matrix().apply { setScale(vw * scale / viewW, vh * scale / viewH, viewW / 2f, viewH / 2f) })
-}
+/** Зацикленное фоновое видео без звука делегируется общему безопасному плееру InlineVideoPreview. */
 
 /**
  * Оформление профиля собеседника «как в Telegram»: показывает значок у имени и фон профиля
@@ -303,7 +264,7 @@ fun PeerDecorationDialog(id: String, onDismiss: () -> Unit) {
                             }
                             "video" -> {
                                 val file = themes.peerProfileBgVideoFileOnly(id)
-                                if (file != null) key(file.absolutePath) { LoopingVideoBg(file, Modifier.matchParentSize()) }
+                                if (file != null) key(file.absolutePath) { InlineVideoPreview(file, Modifier.matchParentSize()) }
                             }
                         }
                     }

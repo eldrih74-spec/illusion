@@ -33,7 +33,7 @@ import javax.crypto.spec.SecretKeySpec
 object Backup {
     private val MAGIC = "ILLUSIONBK1".toByteArray()
     private const val SEG = 1 shl 20
-    private val NAME_RE = Regex("(meta|data|trash|themes|languages)\\.json|media/[A-Za-z0-9._-]+")
+    private val NAME_RE = Regex("(meta|data|trash|themes|languages)\\.json|media/(?!\\.{1,2}$)[A-Za-z0-9._-]+")
 
     private fun key(pw: String, salt: ByteArray) = SecretKeySpec(
         SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
@@ -107,22 +107,27 @@ object Backup {
         val salt = ByteArray(16).also { rnd.nextBytes(it) }
         val base = ByteArray(12).also { rnd.nextBytes(it) }
         val os = ctx.contentResolver.openOutputStream(uri) ?: throw IOException("cannot open file")
-        val dos = DataOutputStream(BufferedOutputStream(os))
-        dos.write(MAGIC); dos.write(salt); dos.write(base)
-        ZipOutputStream(EncOut(dos, key(password, salt), base)).use { z ->
-            z.setLevel(1)
-            fun put(name: String, f: File) {
-                if (!f.exists()) return
-                z.putNextEntry(ZipEntry(name)); f.inputStream().use { it.copyTo(z) }; z.closeEntry()
+        DataOutputStream(BufferedOutputStream(os)).use { dos ->
+            dos.write(MAGIC); dos.write(salt); dos.write(base)
+            ZipOutputStream(EncOut(dos, key(password, salt), base)).use { z ->
+                z.setLevel(1)
+                fun put(name: String, f: File) {
+                    if (!f.exists() || !f.isFile) return
+                    runCatching {
+                        z.putNextEntry(ZipEntry(name))
+                        f.inputStream().use { it.copyTo(z) }
+                        z.closeEntry()
+                    }.onFailure { runCatching { z.closeEntry() } }
+                }
+                z.putNextEntry(ZipEntry("meta.json"))
+                z.write(JSONObject().put("v", 1).put("id", app.store.myId).put("name", app.store.myName).toString().toByteArray())
+                z.closeEntry()
+                put("data.json", File(ctx.filesDir, "data.json"))
+                put("trash.json", File(ctx.filesDir, "trash.json"))
+                put("themes.json", File(ctx.filesDir, "themes.json"))
+                put("languages.json", File(ctx.filesDir, "languages.json"))
+                app.store.mediaDir.listFiles()?.forEach { put("media/" + it.name, it) }
             }
-            z.putNextEntry(ZipEntry("meta.json"))
-            z.write(JSONObject().put("v", 1).put("id", app.store.myId).put("name", app.store.myName).toString().toByteArray())
-            z.closeEntry()
-            put("data.json", File(ctx.filesDir, "data.json"))
-            put("trash.json", File(ctx.filesDir, "trash.json"))
-            put("themes.json", File(ctx.filesDir, "themes.json"))
-            put("languages.json", File(ctx.filesDir, "languages.json"))
-            app.store.mediaDir.listFiles()?.forEach { put("media/" + it.name, it) }
         }
     }
 
@@ -130,6 +135,8 @@ object Backup {
     fun restore(ctx: Context, uri: Uri, password: String) {
         val tmp = File(ctx.filesDir, "restore_tmp")
         tmp.deleteRecursively(); tmp.mkdirs()
+        val store = IllusionApp.instance.store
+        var froze = false
         try {
             (ctx.contentResolver.openInputStream(uri) ?: throw IOException("cannot open file")).use { raw ->
                 val dis = DataInputStream(BufferedInputStream(raw))
@@ -142,18 +149,21 @@ object Backup {
                     while (e != null) {
                         if (!e.isDirectory && NAME_RE.matches(e.name)) {
                             val out = File(tmp, e.name)
-                            out.parentFile?.mkdirs()
-                            out.outputStream().use { z.copyTo(it) }
+                            if (out.canonicalPath.startsWith(tmp.canonicalPath + File.separator)) {
+                                out.parentFile?.mkdirs()
+                                out.outputStream().use { z.copyTo(it) }
+                            }
                         }
                         e = z.nextEntry
                     }
                 }
             }
             val meta = JSONObject(File(tmp, "meta.json").readText())
+            val restoredId = meta.getString("id")
 
             // Применяем: запрещаем Store писать на диск и подменяем файлы
-            val store = IllusionApp.instance.store
             store.frozen = true
+            froze = true
             store.flush()
             store.mediaDir.listFiles()?.forEach { it.delete() }
             File(tmp, "media").listFiles()?.forEach { it.copyTo(File(store.mediaDir, it.name), overwrite = true) }
@@ -165,9 +175,12 @@ object Backup {
                 if (src.exists()) src.copyTo(dst, overwrite = true) else dst.delete()
             }
             ctx.getSharedPreferences("illusion", Context.MODE_PRIVATE).edit()
-                .putString("id", meta.getString("id"))
+                .putString("id", restoredId)
                 .putString("name", meta.optString("name"))
                 .commit()
+        } catch (t: Throwable) {
+            if (froze) store.frozen = false
+            throw t
         } finally {
             tmp.deleteRecursively()
         }
@@ -175,7 +188,8 @@ object Backup {
 
     fun restartApp(ctx: Context) {
         val launch = ctx.packageManager.getLaunchIntentForPackage(ctx.packageName) ?: return
-        ctx.startActivity(Intent.makeRestartActivityTask(launch.component))
+        val comp = launch.component ?: return
+        runCatching { ctx.startActivity(Intent.makeRestartActivityTask(comp)) }
         Runtime.getRuntime().exit(0)
     }
 }

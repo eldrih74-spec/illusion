@@ -2,7 +2,9 @@ package com.illusion.messenger.ui
 
 import com.illusion.messenger.ui.icons.Ic
 import android.Manifest
+import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.core.content.ContextCompat
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
@@ -79,17 +81,19 @@ private fun VideoView(local: Boolean, modifier: Modifier) {
     val ctx = LocalContext.current
     val renderer = remember {
         SurfaceViewRenderer(ctx).apply {
-            init(calls.egl, null)
-            setScalingType(RendererCommon.ScalingType.SCALE_ASPECT_FILL)
-            setEnableHardwareScaler(true)
-            if (local) { setMirror(true); setZOrderMediaOverlay(true) }
+            runCatching {
+                init(calls.egl, null)
+                setScalingType(RendererCommon.ScalingType.SCALE_ASPECT_FILL)
+                setEnableHardwareScaler(true)
+                if (local) { setMirror(true); setZOrderMediaOverlay(true) }
+            }
         }
     }
     DisposableEffect(renderer) {
         if (local) calls.bindLocal(renderer) else calls.bindRemote(renderer)
         onDispose {
             if (local) calls.bindLocal(null) else calls.bindRemote(null)
-            renderer.release()
+            runCatching { renderer.release() }
         }
     }
     AndroidView(factory = { renderer }, modifier = modifier)
@@ -148,25 +152,26 @@ fun CallScreen() {
     val s = LocalStrings.current
     val t = LocalAppTheme.current
     val ctx = LocalContext.current
+    val permissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        val hasMic = ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        if (hasMic) calls.accept() else toast(ctx, s["mic_permission"])
+    }
     val pid = calls.peerId ?: return
     val name = app.store.peer(pid)?.name ?: "?"
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) { while (true) { delay(500); now = System.currentTimeMillis() } }
-
-    val permissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { res ->
-        if (res[Manifest.permission.RECORD_AUDIO] == true) calls.accept() else toast(ctx, s["mic_permission"])
-    }
     fun accept() {
         val need = mutableListOf(Manifest.permission.RECORD_AUDIO)
         if (calls.video) need += Manifest.permission.CAMERA
-        permissions.launch(need.toTypedArray())
+        val missing = need.filter { ContextCompat.checkSelfPermission(ctx, it) != PackageManager.PERMISSION_GRANTED }
+        if (missing.isEmpty()) calls.accept() else permissions.launch(missing.toTypedArray())
     }
 
     val status = when (calls.state) {
         CallState.INCOMING -> if (calls.video) s["incoming_video"] else s["incoming_audio"]
         CallState.OUTGOING -> s["calling"]
         CallState.CONNECTING -> s["call_connecting"]
-        CallState.ACTIVE -> formatDuration(now - calls.connectedAt)
+        CallState.ACTIVE -> formatDuration(if (calls.connectedAt > 0L) (now - calls.connectedAt).coerceAtLeast(0L) else 0L)
         CallState.IDLE -> ""
     }
     val showRemote = calls.video && calls.remoteVideo && calls.state == CallState.ACTIVE

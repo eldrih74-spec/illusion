@@ -1,5 +1,7 @@
 package com.illusion.messenger.p2p
 
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -99,18 +101,28 @@ class RelayClient(private val myId: () -> String, private val onIncoming: (Conn)
         .readTimeout(0, TimeUnit.MILLISECONDS)
         .writeTimeout(60, TimeUnit.SECONDS)
         .build()
+    private val main = Handler(Looper.getMainLooper())
     private val sched = Executors.newSingleThreadScheduledExecutor()
+    private val acceptExec = Executors.newCachedThreadPool()
 
     @Volatile var url: String = ""
         private set
     /** off | connecting | online | error: … */
     var status by mutableStateOf("off")
         private set
+    @Volatile private var statusSnap = "off"
     @Volatile private var control: WebSocket? = null
     @Volatile private var backoff = 2L
     @Volatile private var generation = 0
 
     val enabled get() = url.isNotEmpty()
+    val isOnlineState get() = statusSnap == "online"
+
+    private fun setStatus(s: String) {
+        statusSnap = s
+        if (Looper.myLooper() == Looper.getMainLooper()) status = s
+        else main.post { status = s }
+    }
 
     @Synchronized
     fun configure(raw: String) {
@@ -118,12 +130,20 @@ class RelayClient(private val myId: () -> String, private val onIncoming: (Conn)
         generation++
         control?.cancel(); control = null
         backoff = 2
-        if (url.isEmpty()) { status = "off"; return }
+        if (url.isEmpty()) { setStatus("off"); return }
         connectControl(generation)
     }
 
     /** Сеть появилась снова — не ждём следующей попытки. */
-    fun kick() { if (enabled && status != "online" && status != "connecting") configure(url) }
+    @Synchronized
+    fun kick() {
+        if (enabled && statusSnap != "online" && statusSnap != "connecting") {
+            generation++
+            control?.cancel(); control = null
+            backoff = 2
+            connectControl(generation)
+        }
+    }
 
     private fun normalize(u: String): String {
         var s = u.trim()
@@ -138,14 +158,15 @@ class RelayClient(private val myId: () -> String, private val onIncoming: (Conn)
         return s
     }
 
+    @Synchronized
     private fun connectControl(gen: Int) {
         if (gen != generation || url.isEmpty()) return
-        status = "connecting"
-        val req = try { Request.Builder().url(url).build() } catch (e: Exception) { status = "error: bad address"; return }
+        setStatus("connecting")
+        val req = try { Request.Builder().url(url).build() } catch (e: Exception) { setStatus("error: bad address"); return }
         val timedOut = java.util.concurrent.atomic.AtomicBoolean(false)
         // Сервер не ответил (спящий бесплатный сервер, неверный адрес, прокси) — не ждём вечно
         sched.schedule({
-            if (gen == generation && status == "connecting") { timedOut.set(true); control?.cancel() }
+            if (gen == generation && statusSnap == "connecting") { timedOut.set(true); control?.cancel() }
         }, 75, TimeUnit.SECONDS)
         control = http.newWebSocket(req, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
@@ -154,9 +175,20 @@ class RelayClient(private val myId: () -> String, private val onIncoming: (Conn)
             override fun onMessage(webSocket: WebSocket, text: String) {
                 val m = runCatching { JSONObject(text) }.getOrNull() ?: return
                 when (m.optString("t")) {
-                    "listening" -> { if (gen == generation) { status = "online"; backoff = 2 } }
-                    "incoming" -> { val tok = m.optString("token"); Thread { accept(tok) }.start() }
-                    "err" -> { if (gen == generation) status = "error: " + m.optString("e") }
+                    "listening" -> {
+                        synchronized(this@RelayClient) {
+                            if (gen == generation) { setStatus("online"); backoff = 2 }
+                        }
+                    }
+                    "incoming" -> {
+                        val tok = m.optString("token")
+                        if (tok.isNotBlank()) acceptExec.execute { accept(tok) }
+                    }
+                    "err" -> {
+                        synchronized(this@RelayClient) {
+                            if (gen == generation) setStatus("error: " + m.optString("e"))
+                        }
+                    }
                 }
             }
             override fun onClosing(webSocket: WebSocket, code: Int, reason: String) { webSocket.close(1000, null) }
@@ -171,9 +203,10 @@ class RelayClient(private val myId: () -> String, private val onIncoming: (Conn)
         })
     }
 
+    @Synchronized
     private fun retry(gen: Int, why: String) {
         if (gen != generation) return
-        status = "error: $why"
+        setStatus("error: $why")
         val d = backoff
         backoff = minOf(backoff * 2, 60)
         sched.schedule({ connectControl(gen) }, d, TimeUnit.SECONDS)
@@ -181,11 +214,12 @@ class RelayClient(private val myId: () -> String, private val onIncoming: (Conn)
 
     /** Открыть отдельное соединение для одного сеанса. Блокирует до 25 с. */
     private fun open(hello: JSONObject): Conn {
-        if (url.isEmpty()) throw IOException("relay not configured")
+        val u = url
+        if (u.isEmpty()) throw IOException("relay not configured")
         val ready = CountDownLatch(1)
         val err = AtomicReference<String?>(null)
         val pipe = WsPipe()
-        val ws = http.newWebSocket(Request.Builder().url(url).build(), object : WebSocketListener() {
+        val ws = http.newWebSocket(Request.Builder().url(u).build(), object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) { webSocket.send(hello.toString()) }
             override fun onMessage(webSocket: WebSocket, text: String) {
                 val m = runCatching { JSONObject(text) }.getOrNull() ?: return

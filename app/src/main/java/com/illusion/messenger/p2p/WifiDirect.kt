@@ -27,6 +27,9 @@ class WifiDirect(private val ctx: Context, private val node: P2PNode) {
     private var channel: WifiP2pManager.Channel? = null
     private var started = false
     private val main = Handler(Looper.getMainLooper())
+    private var connectGen = 0
+    private var connectingHost: String? = null
+    private val stopSearch = Runnable { searching = false }
 
     val devices = mutableStateListOf<WifiP2pDevice>()
     var searching by mutableStateOf(false); private set
@@ -47,18 +50,27 @@ class WifiDirect(private val ctx: Context, private val node: P2PNode) {
                 WifiP2pManager.WIFI_P2P_PEERS_CHANGED_ACTION -> runCatching {
                     m.requestPeers(ch) { list ->
                         devices.clear()
-                        devices.addAll(list.deviceList)
+                        devices.addAll(list.deviceList.distinctBy { it.deviceAddress })
                     }
                 }
                 WifiP2pManager.WIFI_P2P_CONNECTION_CHANGED_ACTION -> runCatching {
                     m.requestConnectionInfo(ch) { info ->
-                        if (info == null || !info.groupFormed) { if (status != "wd_connecting") status = ""; return@requestConnectionInfo }
+                        if (info == null || !info.groupFormed) {
+                            connectGen++
+                            connectingHost = null
+                            connectedPeer = null
+                            if (status != "wd_connecting") status = ""
+                            return@requestConnectionInfo
+                        }
                         if (info.isGroupOwner) {
                             status = "wd_owner"          // ждём, пока клиент подключится к нам
                         } else {
                             val host = info.groupOwnerAddress?.hostAddress ?: return@requestConnectionInfo
+                            if (connectingHost == host && (status == "wd_connecting" || status == "wd_connected")) return@requestConnectionInfo
+                            connectingHost = host
+                            val gen = ++connectGen
                             status = "wd_connecting"
-                            tcpConnect(host, 3)
+                            tcpConnect(host, 3, gen)
                         }
                     }
                 }
@@ -66,26 +78,39 @@ class WifiDirect(private val ctx: Context, private val node: P2PNode) {
         }
     }
 
-    private fun tcpConnect(host: String, attempts: Int) {
+    private fun tcpConnect(host: String, attempts: Int, gen: Int) {
+        if (gen != connectGen) return
         node.connectTo(host, P2PNode.PORT) { id ->
+            if (gen != connectGen) return@connectTo
             if (id != null) { status = "wd_connected"; connectedPeer = id }
-            else if (attempts > 1) main.postDelayed({ tcpConnect(host, attempts - 1) }, 2000)
-            else status = "wd_failed"
+            else if (attempts > 1) main.postDelayed({ tcpConnect(host, attempts - 1, gen) }, 2000)
+            else { connectingHost = null; status = "wd_failed" }
         }
     }
 
     /** Подготовить (идемпотентно). Разрешения должны быть уже выданы. */
     fun start() {
         val m = manager ?: return
-        if (started) return
-        started = true
-        channel = m.initialize(ctx, Looper.getMainLooper(), null)
-        val f = IntentFilter().apply {
-            addAction(WifiP2pManager.WIFI_P2P_STATE_CHANGED_ACTION)
-            addAction(WifiP2pManager.WIFI_P2P_PEERS_CHANGED_ACTION)
-            addAction(WifiP2pManager.WIFI_P2P_CONNECTION_CHANGED_ACTION)
+        if (started && channel != null) return
+        val wasStarted = started
+        channel = m.initialize(ctx, Looper.getMainLooper()) {
+            started = false
+            channel = null
+            searching = false
+            connectGen++
+            connectingHost = null
+            connectedPeer = null
+            status = ""
         }
-        ContextCompat.registerReceiver(ctx, receiver, f, ContextCompat.RECEIVER_NOT_EXPORTED)
+        started = channel != null
+        if (!wasStarted && started) {
+            val f = IntentFilter().apply {
+                addAction(WifiP2pManager.WIFI_P2P_STATE_CHANGED_ACTION)
+                addAction(WifiP2pManager.WIFI_P2P_PEERS_CHANGED_ACTION)
+                addAction(WifiP2pManager.WIFI_P2P_CONNECTION_CHANGED_ACTION)
+            }
+            runCatching { ContextCompat.registerReceiver(ctx, receiver, f, ContextCompat.RECEIVER_NOT_EXPORTED) }
+        }
     }
 
     @SuppressLint("MissingPermission")
@@ -93,6 +118,7 @@ class WifiDirect(private val ctx: Context, private val node: P2PNode) {
         start()
         val m = manager ?: return
         val ch = channel ?: return
+        main.removeCallbacks(stopSearch)
         searching = true
         runCatching {
             m.discoverPeers(ch, object : WifiP2pManager.ActionListener {
@@ -100,13 +126,15 @@ class WifiDirect(private val ctx: Context, private val node: P2PNode) {
                 override fun onFailure(reason: Int) { searching = false; status = "wd_failed" }
             })
         }.onFailure { searching = false; status = "wd_failed" }
-        main.postDelayed({ searching = false }, 30_000)
+        main.postDelayed(stopSearch, 30_000)
     }
 
     @SuppressLint("MissingPermission")
     fun connect(d: WifiP2pDevice) {
         val m = manager ?: return
         val ch = channel ?: return
+        connectGen++
+        connectingHost = null
         status = "wd_connecting"
         val cfg = WifiP2pConfig().apply {
             deviceAddress = d.deviceAddress
@@ -122,11 +150,13 @@ class WifiDirect(private val ctx: Context, private val node: P2PNode) {
     }
 
     fun disconnect() {
+        connectGen++
+        connectingHost = null
         val m = manager ?: return
         val ch = channel ?: return
         runCatching {
             m.removeGroup(ch, object : WifiP2pManager.ActionListener {
-                override fun onSuccess() { status = "" }
+                override fun onSuccess() { status = ""; connectedPeer = null }
                 override fun onFailure(reason: Int) {}
             })
         }

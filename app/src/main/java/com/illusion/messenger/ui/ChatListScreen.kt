@@ -143,10 +143,11 @@ fun ChatListScreen(nav: Nav) {
                     }
                 )
             }
-            // Папки чатов больше не показываются отдельной строкой сверху — доступ и настройка только через
-            // меню (⋮) в шапке. Если выбранная папка вдруг стала недействительной (папки выключили/удалили),
-            // сбрасываем фильтр, чтобы список чатов не завис пустым.
-            if (!store.foldersEnabled || (selectedFolder != null && store.folders.none { it.id == selectedFolder })) selectedFolder = null
+            LaunchedEffect(store.foldersEnabled, store.folders.size, selectedFolder) {
+                if (!store.foldersEnabled || (selectedFolder != null && store.folders.none { it.id == selectedFolder })) {
+                    selectedFolder = null
+                }
+            }
             // «Хлам» — папка «себе» для пересланных файлов и текстов. Закреплена сверху, как «Сохранённое» в Telegram.
             if (query.isBlank() || s["trash_tab"].contains(query, ignoreCase = true)) {
                 val lastTrash = store.trash.firstOrNull()
@@ -213,7 +214,7 @@ fun ChatListScreen(nav: Nav) {
                     }
                 }
             } else LazyColumn(Modifier.fillMaxSize()) {
-                items(chats, key = { it.first.id }) { (p, last) ->
+                items(chats.distinctBy { it.first.id }, key = { it.first.id }) { (p, last) ->
                     val unread = store.unread[p.id] ?: 0
                     val isTyping = (store.typing[p.id] ?: 0L) > now - 5000
                     val muted = Notifier.isMuted(p.id) && now > 0
@@ -302,16 +303,16 @@ fun ChatListScreen(nav: Nav) {
                 }
                 if (foundMessages.isNotEmpty()) {
                     item { SectionHeader(s["messages_found"]) }
-                    items(foundMessages, key = { "m_" + it.id }) { m ->
-                        val p = store.peer(m.peerId)
+                    items(foundMessages.distinctBy { it.id }, key = { "m_" + it.id }) { m ->
+                        val chatTitle = store.chatName(m.peerId)
                         Row(
                             Modifier.roundedRow().clickable { nav.go(Screen.Chat(m.peerId)) }.padding(horizontal = 10.dp, vertical = 7.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Avatar(p?.name ?: "?", m.peerId, 40.dp)
+                            Avatar(chatTitle, m.peerId, 40.dp)
                             Spacer(Modifier.width(12.dp))
                             Column(Modifier.weight(1f)) {
-                                Text(p?.name ?: "?", fontWeight = FontWeight.SemiBold, color = Color(t.text), maxLines = 1)
+                                Text(chatTitle, fontWeight = FontWeight.SemiBold, color = Color(t.text), maxLines = 1)
                                 Text(previewOf(m, s), color = Color(t.secondary), maxLines = 2, overflow = TextOverflow.Ellipsis)
                             }
                             Text(formatTime(m.ts), color = Color(t.secondary), fontSize = 12.sp)

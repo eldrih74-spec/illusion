@@ -32,9 +32,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -102,9 +103,11 @@ fun Modifier.glassSource(state: GlassState): Modifier = this
 @Composable
 private fun rememberLayerFor(state: GlassState): GraphicsLayer {
     val l = rememberGraphicsLayer()
-    if (state.layer !== l) {
-        state.layer = l
-        state.recorded = false
+    SideEffect {
+        if (state.layer !== l) {
+            state.layer = l
+            state.recorded = false
+        }
     }
     DisposableEffect(l) {
         onDispose {
@@ -187,7 +190,7 @@ fun GlassSurface(
             Modifier.matchParentSize()
                 .graphicsLayer {
                     val r = blur.toPx()
-                    if (r > 0f) renderEffect = BlurEffect(r, r, TileMode.Clamp)
+                    renderEffect = if (r > 0.5f && size.width > 0f && size.height > 0f) BlurEffect(r, r, TileMode.Clamp) else null
                     clip = true
                 }
                 .drawBehind {
@@ -226,12 +229,14 @@ const val BOTTOM_BAR_HEIGHT = 60
 
 /** Компактная плавающая «пилюля» по центру, ширина — по содержимому, а не на весь экран. */
 @Composable
-fun GlassBottomBar(state: GlassState, current: Tab, unread: Int, modifier: Modifier = Modifier, onSelect: (Tab) -> Unit) {
+fun GlassBottomBar(state: GlassState?, current: Tab, unread: Int, modifier: Modifier = Modifier, onSelect: (Tab) -> Unit) {
     val t = LocalAppTheme.current
     val s = LocalStrings.current
     val accent = Color(t.accent)
     val pill = RoundedCornerShape(50)
-    GlassSurface(state, pill, modifier.navigationBarsPadding().padding(bottom = 12.dp).height(BOTTOM_BAR_HEIGHT.dp), blur = 26.dp) {
+    val fallbackAlpha = if (state == null) (if (t.dark) 0.78f else 0.84f) else null
+    GlassSurface(state, pill, modifier.navigationBarsPadding().padding(bottom = 12.dp).height(BOTTOM_BAR_HEIGHT.dp),
+        blur = 26.dp, tintAlpha = fallbackAlpha) {
         Row(Modifier.fillMaxHeight().padding(4.dp), horizontalArrangement = Arrangement.spacedBy(2.dp),
             verticalAlignment = Alignment.CenterVertically) {
             Tab.entries.forEach { tab ->
@@ -273,11 +278,13 @@ fun GlassBottomBar(state: GlassState, current: Tab, unread: Int, modifier: Modif
                                     alpha = 1f - haze * 0.35f
                                     scaleX = 1f - haze * 0.14f
                                     scaleY = 1f - haze * 0.14f
-                                    if (haze > 0f && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                                        val b = haze * 7f + 0.0001f
-                                        renderEffect = android.graphics.RenderEffect
-                                            .createBlurEffect(b, b, android.graphics.Shader.TileMode.CLAMP)
-                                            .asComposeRenderEffect()
+                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                                        renderEffect = if (haze > 0.02f && size.width > 0f && size.height > 0f) {
+                                            val b = haze * 7f
+                                            android.graphics.RenderEffect
+                                                .createBlurEffect(b, b, android.graphics.Shader.TileMode.CLAMP)
+                                                .asComposeRenderEffect()
+                                        } else null
                                     }
                                 })
                             if (tab == Tab.CHATS && unread > 0) Box(

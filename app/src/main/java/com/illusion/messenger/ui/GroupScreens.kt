@@ -108,7 +108,8 @@ fun GroupInfoScreen(nav: Nav, gid: String) {
     val g = store.group(gid)
     if (g == null) { LaunchedEffect(Unit) { nav.back() }; return }
     val isOwner = g.owner == store.myId
-    var name by remember { mutableStateOf(g.name) }
+    var name by remember(gid) { mutableStateOf(g.name) }
+    LaunchedEffect(g.name) { name = g.name }
     var adding by remember { mutableStateOf(false) }
     var confirmLeave by remember { mutableStateOf(false) }
 
@@ -141,7 +142,7 @@ fun GroupInfoScreen(nav: Nav, gid: String) {
                 SettingsItem(Ic.Wallpaper, s["profile_bg"]) { showBgPicker = true }
                 if (!g.left) SettingsItem(Ic.PersonAdd, s["add_members"]) { adding = true }
             }
-            items(g.members, key = { it }) { id ->
+            items(g.members.distinct(), key = { it }) { id ->
                 val me = id == store.myId
                 val p = store.peer(id)
                 val pname = if (me) store.myName + " (" + s["you"] + ")" else p?.name ?: "?"

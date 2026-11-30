@@ -35,7 +35,7 @@ object Notifier {
     const val EXTRA_PEER = "peer"
     const val EXTRA_UPDATE = "open_update"
 
-    private fun s() = Strings(IllusionApp.instance.langs.current.strings)
+    private fun s() = IllusionApp.instance.langs.currentStringsSnapshot()
 
     // ---------- Звук уведомлений ----------
     /** Встроенные звуки: ключ → файл в res/raw (0 — системный звук или без звука). */
@@ -85,7 +85,8 @@ object Notifier {
         val raw = cr.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
             if (it.moveToFirst()) it.getString(0) else null
         } ?: "sound.mp3"
-        val name = raw.replace(Regex("[^\\p{L}\\p{N}._ -]"), "_").take(60).ifBlank { "sound.mp3" }
+        val clean = raw.replace(Regex("[^\\p{L}\\p{N}._ -]"), "_").take(60)
+        val name = if (clean.isBlank() || clean == "." || clean == "..") "sound.mp3" else clean
         val bytes = cr.openInputStream(uri)?.use { inp ->
             val out = java.io.ByteArrayOutputStream(); val buf = ByteArray(16384); var total = 0L
             while (true) { val n = inp.read(buf); if (n < 0) break; total += n; if (total > MAX_SOUND_BYTES) return null; out.write(buf, 0, n) }
@@ -154,16 +155,21 @@ object Notifier {
         return u == FOREVER || u > System.currentTimeMillis()
     }
 
+    private val main = android.os.Handler(android.os.Looper.getMainLooper())
+    private fun onMain(block: () -> Unit) {
+        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) block() else main.post(block)
+    }
+
     /** durationMs == null — навсегда. */
     fun mute(ctx: Context, chatId: String, durationMs: Long?) {
         val until = durationMs?.let { System.currentTimeMillis() + it } ?: FOREVER
-        muteUntil[chatId] = until
+        onMain { muteUntil[chatId] = until }
         prefs(ctx).edit().putLong("mute_$chatId", until).apply()
         cancel(ctx, chatId)
     }
 
     fun unmute(ctx: Context, chatId: String) {
-        muteUntil.remove(chatId)
+        onMain { muteUntil.remove(chatId) }
         prefs(ctx).edit().remove("mute_$chatId").apply()
     }
 
@@ -191,20 +197,31 @@ object Notifier {
             if (nm.currentInterruptionFilter > NotificationManager.INTERRUPTION_FILTER_ALL) return
         }
         runCatching { player?.release() }
-        player = runCatching {
-            android.media.MediaPlayer().apply {
-                setAudioAttributes(AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_NOTIFICATION_COMMUNICATION_INSTANT)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
-                setDataSource(ctx, uri)
-                setOnCompletionListener { mp -> mp.release(); if (player === mp) player = null }
-                prepare(); start()
-            }
-        }.getOrNull()
+        player = null
+        val mp = android.media.MediaPlayer()
+        try {
+            mp.setAudioAttributes(AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_NOTIFICATION_COMMUNICATION_INSTANT)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
+            mp.setDataSource(ctx, uri)
+            mp.setOnCompletionListener { p -> runCatching { p.release() }; if (player === p) player = null }
+            mp.setOnErrorListener { p, _, _ -> runCatching { p.release() }; if (player === p) player = null; true }
+            mp.prepare()
+            mp.start()
+            player = mp
+        } catch (_: Throwable) {
+            runCatching { mp.release() }
+        }
     }
 
     /** Проиграть звук при выборе в настройках. */
     fun preview(ctx: Context, key: String) = play(ctx, key, respectSilent = false)
+
+    /** Остановить предпрослушивание звука (например, при закрытии диалога). */
+    fun stopPreview() {
+        runCatching { player?.release() }
+        player = null
+    }
 
     fun init(ctx: Context) {
         loadMutes(ctx)
@@ -266,8 +283,19 @@ object Notifier {
         val b = Person.Builder().setName(name).setKey(id)
         runCatching {
             val f = com.illusion.messenger.data.Avatars.file(id)
-            if (f.exists()) android.graphics.BitmapFactory.decodeFile(f.absolutePath)?.let { bmp ->
-                b.setIcon(IconCompat.createWithAdaptiveBitmap(android.graphics.Bitmap.createScaledBitmap(bmp, 128, 128, true)))
+            if (f.exists() && f.length() > 0L) {
+                val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                android.graphics.BitmapFactory.decodeFile(f.absolutePath, bounds)
+                if (bounds.outWidth > 0 && bounds.outHeight > 0) {
+                    var sample = 1
+                    while (bounds.outWidth / sample > 256 || bounds.outHeight / sample > 256) sample *= 2
+                    val opts = android.graphics.BitmapFactory.Options().apply { inSampleSize = sample }
+                    android.graphics.BitmapFactory.decodeFile(f.absolutePath, opts)?.let { bmp ->
+                        val scaled = android.graphics.Bitmap.createScaledBitmap(bmp, 128, 128, true)
+                        b.setIcon(IconCompat.createWithAdaptiveBitmap(scaled))
+                        if (scaled !== bmp) bmp.recycle()
+                    }
+                }
             }
         }
         return b.build()
@@ -325,8 +353,8 @@ object Notifier {
             val isGroup = app.store.isGroup(peerId)
             val style = activeStyle(ctx, peerId) ?: NotificationCompat.MessagingStyle(me())
             if (isGroup) { style.conversationTitle = app.store.chatName(peerId); style.isGroupConversation = true }
-            val senderName = if (isGroup) title.substringAfter(" · ") else title
-            style.addMessage(text, System.currentTimeMillis(), if (fromMe) null else personFor(if (isGroup) peerId + senderName else peerId, senderName))
+            val senderName = if (isGroup) title.substringAfterLast(" · ", title) else title
+            style.addMessage(text, System.currentTimeMillis(), if (fromMe) null else personFor(if (isGroup) "$peerId:$senderName" else peerId, senderName))
             while (style.messages.size > 8) style.messages.removeAt(0)
             b.setStyle(style).setContentTitle(if (isGroup) app.store.chatName(peerId) else title).setContentText(text)
             val remote = RemoteInput.Builder(KEY_REPLY).setLabel(s()["reply_hint"]).build()
@@ -336,11 +364,11 @@ object Notifier {
             b.addAction(NotificationCompat.Action.Builder(R.drawable.ic_notify, s()["mark_read"], actionIntent(ctx, ACTION_READ, peerId, false))
                 .setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_MARK_AS_READ).setShowsUserInterface(false).build())
         }
-        NotificationManagerCompat.from(ctx).notify(peerId.hashCode(), b.build())
+        runCatching { NotificationManagerCompat.from(ctx).notify(peerId.hashCode(), b.build()) }
         if (manual && !quiet) play(ctx, effective, respectSilent = true)
     }
 
-    fun cancel(ctx: Context, peerId: String) = NotificationManagerCompat.from(ctx).cancel(peerId.hashCode())
+    fun cancel(ctx: Context, peerId: String) = runCatching { NotificationManagerCompat.from(ctx).cancel(peerId.hashCode()) }
 
     /** Входящий звонок: полноэкранное уведомление (покажется даже на заблокированном экране). */
     @SuppressLint("MissingPermission")
@@ -359,10 +387,10 @@ object Notifier {
             .setContentIntent(pi)
             .setFullScreenIntent(pi, true)
             .build()
-        NotificationManagerCompat.from(ctx).notify(CALL_ID, n)
+        runCatching { NotificationManagerCompat.from(ctx).notify(CALL_ID, n) }
     }
 
-    fun cancelCall(ctx: Context) = NotificationManagerCompat.from(ctx).cancel(CALL_ID)
+    fun cancelCall(ctx: Context) = runCatching { NotificationManagerCompat.from(ctx).cancel(CALL_ID) }
 
     /** Системное уведомление о выходе новой версии приложения. */
     @SuppressLint("MissingPermission")

@@ -65,13 +65,18 @@ fun OfflineSection(nav: Nav) {
     val btLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
         if (ok) { node.startBluetooth(); btRefresh++ } else toast(ctx, s["perm_needed"])
     }
-    val btEnable = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
-        node.startBluetooth(); btRefresh++
+    val btEnable = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
+        if (res.resultCode == android.app.Activity.RESULT_OK) {
+            node.startBluetooth(); btRefresh++
+        }
     }
     fun granted(p: String) = ContextCompat.checkSelfPermission(ctx, p) == PackageManager.PERMISSION_GRANTED
 
     LaunchedEffect(wd.connectedPeer) {
-        wd.connectedPeer?.let { id -> wd.connectedPeer = null; nav.replace(Screen.Chat(id)) }
+        wd.connectedPeer?.let { id ->
+            wd.connectedPeer = null
+            if (nav.top == Screen.NewChat) nav.replace(Screen.Chat(id))
+        }
     }
 
     SectionHeader(s["offline_mode"] + " — " + s["no_internet"])
@@ -95,7 +100,7 @@ fun OfflineSection(nav: Nav) {
         }
         if (wd.status.isNotEmpty()) Text(s[wd.status], color = Color(t.accent), fontSize = 13.sp, modifier = Modifier.padding(horizontal = 16.dp))
         if (!wd.enabled) Text(s["wifi_off"], color = Color(0xFFE53935), fontSize = 13.sp, modifier = Modifier.padding(horizontal = 16.dp))
-        wd.devices.forEach { d ->
+        wd.devices.distinctBy { it.deviceAddress }.forEach { d ->
             Row(
                 Modifier.fillMaxWidth().clickable { wd.connect(d) }.padding(horizontal = 16.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
@@ -126,7 +131,7 @@ fun OfflineSection(nav: Nav) {
             runCatching { btEnable.launch(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE)) }
         }, modifier = Modifier.padding(horizontal = 16.dp)) { Text(s["bt_enable"]) }
         else -> {
-            val bonded = remember(btRefresh) { runCatching { adapter.bondedDevices.toList() }.getOrDefault(emptyList()) }
+            val bonded = remember(btRefresh) { runCatching { adapter.bondedDevices?.toList() ?: emptyList() }.getOrDefault(emptyList()) }
             Text(s["bt_hint"], color = Color(t.secondary), fontSize = 13.sp, modifier = Modifier.padding(horizontal = 16.dp))
             Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onClick = { runCatching { ctx.startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS)) } }) { Text(s["bt_pair"]) }
@@ -140,7 +145,9 @@ fun OfflineSection(nav: Nav) {
                         btBusy = mac
                         node.connectBluetooth(mac) { id ->
                             btBusy = null
-                            if (id != null) nav.replace(Screen.Chat(id)) else toast(ctx, s["bt_failed"])
+                            if (id != null) {
+                                if (nav.top == Screen.NewChat) nav.replace(Screen.Chat(id))
+                            } else toast(ctx, s["bt_failed"])
                         }
                     }.padding(horizontal = 16.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically

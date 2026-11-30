@@ -83,7 +83,7 @@ fun ContactsScreen(nav: Nav) {
     val store = IllusionApp.instance.store
     val s = LocalStrings.current
     val t = LocalAppTheme.current
-    val contacts = store.peers.filter { it.contact }.sortedWith(
+    val contacts = store.peers.filter { it.contact }.distinctBy { it.id }.sortedWith(
         compareByDescending<com.illusion.messenger.data.Peer> { store.online[it.id] == true }.thenBy { it.name.lowercase() })
 
     Column(Modifier.fillMaxSize()) {
@@ -335,7 +335,9 @@ fun ProfileScreen(nav: Nav) {
                     scope.launch {
                         videoBusy = true; videoProgress = 0f
                         val ok = withContext(Dispatchers.IO) {
-                            val data = Avatars.encodeVideo(ctx, vu, videoStart) { p -> videoProgress = p } ?: return@withContext false
+                            val data = Avatars.encodeVideo(ctx, vu, videoStart) { p ->
+                                store.ui { videoProgress = p }
+                            } ?: return@withContext false
                             Avatars.saveAnim(store.myId, data)
                         }
                         videoBusy = false

@@ -18,6 +18,7 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -49,6 +50,7 @@ fun SoundPickerDialog(title: String, current: String?, asAppOption: Boolean, onD
     val s = LocalStrings.current
     val t = LocalAppTheme.current
     val scope = rememberCoroutineScope()
+    DisposableEffect(Unit) { onDispose { Notifier.stopPreview() } }
     var choice by remember { mutableStateOf(current) }
     val custom = remember { mutableStateListOf<String>().apply { addAll(Notifier.customSounds(ctx)) } }
     val pickFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->

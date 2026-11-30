@@ -70,22 +70,32 @@ fun NewChatScreen(nav: Nav) {
             connecting = true; error = null
             node.connectToId(idIn.lowercase()) { id ->
                 connecting = false
-                if (id != null) nav.replace(Screen.Chat(id)) else {
+                if (id != null) {
+                    if (nav.top == Screen.NewChat) nav.replace(Screen.Chat(id))
+                } else {
                     val why = node.lastConnectError ?: ""
                     error = listOf(s["connect_failed"], relayHint(why), why).filter { it.isNotBlank() }.joinToString("\n")
                 }
             }
             return
         }
-        // Допускаем ввод «192.168.1.5:47474», лишние пробелы и «http://»
+        // Допускаем ввод «192.168.1.5:47474», «[::1]:47474», лишние пробелы и «http://»
         var hh = h.trim().removePrefix("http://").removePrefix("https://").trimEnd('/')
         var pp = p
-        val m = Regex("^([^:]+):(\\d{1,5})$").find(hh)
-        if (m != null) { hh = m.groupValues[1]; pp = m.groupValues[2].toInt() }
+        val ipv6 = Regex("^\\[([^\\]]+)\\]:(\\d{1,5})$").find(hh)
+        val m = ipv6 ?: Regex("^([^:]+):(\\d{1,5})$").find(hh)
+        if (m != null) {
+            val parsed = m.groupValues[2].toIntOrNull()
+            if (parsed != null && parsed in 1..65535) { hh = m.groupValues[1]; pp = parsed }
+        } else if (hh.startsWith("[") && hh.endsWith("]")) {
+            hh = hh.substring(1, hh.length - 1)
+        }
         connecting = true; error = null
         node.connectTo(hh, pp) { id ->
             connecting = false
-            if (id != null) nav.replace(Screen.Chat(id)) else {
+            if (id != null) {
+                if (nav.top == Screen.NewChat) nav.replace(Screen.Chat(id))
+            } else {
                 val why = node.lastConnectError ?: ""
                 val hint = when {
                     why.contains("connected to self") -> "Это адрес этого же телефона. Введите IP другого устройства."

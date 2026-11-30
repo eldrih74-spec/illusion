@@ -83,7 +83,7 @@ fun ChatLookScreen(nav: Nav, chatId: String) {
                 item {
                     ThemeChip(themes.current, s["as_app"], look.themeId == null) { themes.setChatTheme(chatId, null) }
                 }
-                items(themes.themes.toList(), key = { it.id }) { th ->
+                items(themes.themes.distinctBy { it.id }, key = { it.id }) { th ->
                     ThemeChip(th, th.name, look.themeId == th.id) { themes.setChatTheme(chatId, th.id) }
                 }
             }

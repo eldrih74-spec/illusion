@@ -1,12 +1,8 @@
 package com.illusion.messenger.ui
 
 import android.graphics.Bitmap
-import android.graphics.Matrix
-import android.graphics.SurfaceTexture
 import android.graphics.pdf.PdfRenderer
-import android.media.MediaPlayer
 import android.os.ParcelFileDescriptor
-import android.view.TextureView
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
@@ -74,10 +70,11 @@ import com.illusion.messenger.media.PlaybackSpeed
 import com.illusion.messenger.theme.LocalAppTheme
 import com.illusion.messenger.ui.icons.Ic
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 /** Вид файла по расширению: от него зависит превью и просмотрщик. */
 enum class FileKind { IMAGE, VIDEO, AUDIO, PDF, TEXT, ARCHIVE, OTHER }
@@ -144,7 +141,7 @@ fun FileBubbleContent(file: File?, name: String?) {
                 }
             }
             kind == FileKind.VIDEO -> {
-                val dur = remember(file) { Images.durationMs(file) }
+                val dur by produceState(0L, file.absolutePath) { value = withContext(Dispatchers.IO) { Images.durationMs(file) } }
                 // Видео-файл проигрывается беззвучно и по кругу прямо в карточке (как превью в Телеграм),
                 // а не статичным кадром с кнопкой "play".
                 Box(Modifier.fillMaxWidth().height(160.dp).clip(RoundedCornerShape(12.dp)).background(Color.Black), contentAlignment = Alignment.Center) {
@@ -241,7 +238,10 @@ fun FileViewer(file: File, name: String?, secure: Boolean = false, onDismiss: ()
                             Text(v, color = Color(0xFFE6E6E6), fontFamily = FontFamily.Monospace, fontSize = 12.sp,
                                 modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).horizontalScroll(rememberScrollState()).padding(12.dp))
                     }
-                    FileKind.AUDIO -> Box(Modifier.padding(24.dp).clip(RoundedCornerShape(20.dp)).background(Color.White).padding(16.dp)) { VoiceBubble(file) }
+                    FileKind.AUDIO -> {
+                        val t = LocalAppTheme.current
+                        Box(Modifier.padding(24.dp).clip(RoundedCornerShape(20.dp)).background(Color(t.bubbleIn)).padding(16.dp)) { VoiceBubble(file) }
+                    }
                     else -> NoPreview(name)
                 }
             }
@@ -286,45 +286,29 @@ private fun VideoPlayer(file: File) {
     var seeking by remember { mutableStateOf(false) }
     var progress by remember { mutableFloatStateOf(0f) }
     var durationMs by remember { mutableLongStateOf(0L) }
-    val player = remember { MediaPlayer() }
-    DisposableEffect(player) { onDispose { runCatching { player.release() } } }
-    LaunchedEffect(player) {
-        while (true) {
-            if (!seeking) runCatching {
-                if (durationMs > 0) progress = player.currentPosition.toFloat() / durationMs
-            }
-            delay(200)
-        }
+    var failed by remember(file.absolutePath) { mutableStateOf(false) }
+    val controller = remember(file.absolutePath) { VideoPlaybackController() }
+    if (failed) {
+        NoPreview(file.name)
+        return
     }
-    LaunchedEffect(speed) { runCatching { if (player.isPlaying || durationMs > 0) player.playbackParams = player.playbackParams.setSpeed(speed) } }
     Box(Modifier.fillMaxSize()) {
-        AndroidView(modifier = Modifier.fillMaxSize().clickable {
-            playing = !playing
-            runCatching { if (playing) player.start() else player.pause() }
-        }, factory = { c ->
-            TextureView(c).apply {
-                val view = this
-                surfaceTextureListener = object : TextureView.SurfaceTextureListener {
-                    override fun onSurfaceTextureAvailable(st: SurfaceTexture, w: Int, h: Int) {
-                        try {
-                            player.setDataSource(file.absolutePath)
-                            player.setSurface(android.view.Surface(st))
-                            player.setOnVideoSizeChangedListener { _, vw, vh -> centerCropVideo(view, vw, vh) }
-                            player.setOnPreparedListener {
-                                durationMs = player.duration.toLong()
-                                player.start()
-                                runCatching { player.playbackParams = player.playbackParams.setSpeed(speed) }
-                            }
-                            player.setOnCompletionListener { playing = false; progress = 0f }
-                            player.prepareAsync()
-                        } catch (e: Exception) { playing = false }
-                    }
-                    override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) {}
-                    override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean = true
-                    override fun onSurfaceTextureUpdated(st: SurfaceTexture) {}
-                }
-            }
-        })
+        SafeVideoSurface(
+            file = file,
+            modifier = Modifier.fillMaxSize().clickable { playing = !playing },
+            looping = false,
+            muted = false,
+            playing = playing,
+            speed = speed,
+            controller = controller,
+            onPrepared = { dur -> durationMs = dur },
+            onProgress = { pos, dur ->
+                durationMs = dur
+                if (!seeking && dur > 0) progress = (pos.toFloat() / dur).coerceIn(0f, 1f)
+            },
+            onCompletion = { playing = false; progress = 0f },
+            onError = { playing = false; failed = true }
+        )
         if (!playing) Box(
             Modifier.align(Alignment.Center).size(64.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.45f)),
             contentAlignment = Alignment.Center
@@ -336,7 +320,7 @@ private fun VideoPlayer(file: File) {
                 onValueChange = { seeking = true; progress = it },
                 onValueChangeFinished = {
                     seeking = false
-                    if (durationMs > 0) runCatching { player.seekTo((progress * durationMs).toInt()) }
+                    if (durationMs > 0) controller.seekTo((progress * durationMs).toInt())
                 },
                 modifier = Modifier.fillMaxWidth()
             )
@@ -344,39 +328,62 @@ private fun VideoPlayer(file: File) {
     }
 }
 
-private fun centerCropVideo(v: TextureView, vw: Int, vh: Int) {
-    if (vw <= 0 || vh <= 0 || v.width == 0 || v.height == 0) return
-    val viewW = v.width.toFloat()
-    val viewH = v.height.toFloat()
-    val scale = maxOf(viewW / vw, viewH / vh)
-    v.setTransform(Matrix().apply { setScale(vw * scale / viewW, vh * scale / viewH, viewW / 2f, viewH / 2f) })
+private class LazyPdfRenderer(file: File) : java.io.Closeable {
+    private val exec = Executors.newSingleThreadExecutor()
+    private val fd = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
+    private val renderer = PdfRenderer(fd)
+    val pageCount: Int get() = renderer.pageCount
+
+    suspend fun renderPage(index: Int, widthPx: Int): ImageBitmap? = withContext(Dispatchers.IO) {
+        runCatching {
+            exec.submit<ImageBitmap?> {
+                renderer.openPage(index).use { p ->
+                    val h = (widthPx.toFloat() * p.height / p.width.coerceAtLeast(1)).toInt().coerceIn(1, widthPx * 3)
+                    val bmp = Bitmap.createBitmap(widthPx, h, Bitmap.Config.ARGB_8888)
+                    bmp.eraseColor(android.graphics.Color.WHITE)
+                    p.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                    bmp.asImageBitmap()
+                }
+            }.get()
+        }.getOrNull()
+    }
+
+    override fun close() {
+        runCatching {
+            exec.submit {
+                runCatching { renderer.close() }
+                runCatching { fd.close() }
+            }.get(2, TimeUnit.SECONDS)
+        }
+        exec.shutdownNow()
+    }
 }
 
 @Composable
 private fun PdfPages(file: File) {
     val s = LocalStrings.current
-    val pages by produceState<List<ImageBitmap>?>(null, file) {
-        value = withContext(Dispatchers.IO) {
-            runCatching {
-                ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { fd ->
-                    PdfRenderer(fd).use { r ->
-                        (0 until minOf(r.pageCount, 50)).map { i ->
-                            r.openPage(i).use { p ->
-                                val w = 1080; val h = (w.toFloat() * p.height / p.width).toInt().coerceIn(1, 3000)
-                                val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888); bmp.eraseColor(android.graphics.Color.WHITE)
-                                p.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                                bmp.asImageBitmap()
-                            }
-                        }
-                    }
-                }
-            }.getOrNull()
-        }
+    val pdf = remember(file.absolutePath) { runCatching { LazyPdfRenderer(file) }.getOrNull() }
+    if (pdf == null || pdf.pageCount <= 0) {
+        DisposableEffect(pdf) { onDispose { pdf?.close() } }
+        NoPreview(file.name)
+        return
     }
-    val list = pages
-    if (list == null) Text(s["please_wait"], color = Color.White)
-    else LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        items(list.size) { i -> Image(list[i], null, Modifier.fillMaxWidth().padding(horizontal = 8.dp), contentScale = ContentScale.FillWidth) }
+    DisposableEffect(pdf) { onDispose { pdf.close() } }
+    LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        items(pdf.pageCount, key = { it }) { pageIdx ->
+            val bmp by produceState<ImageBitmap?>(null, pdf, pageIdx) {
+                value = pdf.renderPage(pageIdx, 768)
+            }
+            val img = bmp
+            if (img != null) {
+                Image(img, null, Modifier.fillMaxWidth().padding(horizontal = 8.dp), contentScale = ContentScale.FillWidth)
+            } else {
+                Box(Modifier.fillMaxWidth().height(240.dp).padding(horizontal = 8.dp).background(Color.White.copy(alpha = 0.08f)),
+                    contentAlignment = Alignment.Center) {
+                    Text("${s["please_wait"]} (${pageIdx + 1}/${pdf.pageCount})", color = Color.White.copy(alpha = 0.7f), fontSize = 12.sp)
+                }
+            }
+        }
     }
 }
 
@@ -385,11 +392,7 @@ private fun PdfPages(file: File) {
 fun SendFileDialog(file: File, name: String, initialTtlSec: Int = 0, onSend: (ttlSec: Int) -> Unit, onCancel: () -> Unit) {
     val s = LocalStrings.current
     val t = LocalAppTheme.current
-    // Таймер «исчезающего файла» для этой конкретной отправки — независимо от общего таймера чата.
-    // По умолчанию берём текущий таймер чата (чтобы поведение не менялось, если его не трогать),
-    // но здесь его можно переопределить именно для этого файла: отправить обычный файл («выключено»)
-    // или сделать его исчезающим через 3/5/10 секунд.
-    var ttl by remember { mutableStateOf(if (initialTtlSec in FILE_TIMER_OPTIONS.map { it.first }) initialTtlSec else 3) }
+    var ttl by remember { mutableStateOf(if (initialTtlSec in FILE_TIMER_OPTIONS.map { it.first }) initialTtlSec else 0) }
     AlertDialog(
         onDismissRequest = onCancel,
         title = { Text(s["file_send_title"]) },

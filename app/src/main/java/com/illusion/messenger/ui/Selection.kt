@@ -185,7 +185,7 @@ fun ForwardDialog(count: Int, allowTrash: Boolean = true, onDismiss: () -> Unit,
                         }
                     }
                 }
-                items(chats, key = { it.first }) { (id, name, isGroup) ->
+                items(chats.distinctBy { it.first }, key = { it.first }) { (id, name, isGroup) ->
                     val on = id in chosen
                     Row(Modifier.roundedRow().clickable { if (on) chosen.remove(id) else chosen.add(id) }.padding(horizontal = 8.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically) {

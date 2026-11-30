@@ -89,8 +89,8 @@ object SeasonalThemes {
 
         // Пасха — православная, дата по годам разная: Юлианский расчёт + перевод в григорианский календарь, окно ±1 день
         val easter = orthodoxEasterGregorian(today.get(Calendar.YEAR))
-        val diffDays = (today.timeInMillis - easter.timeInMillis) / 86_400_000L
-        if (abs(diffDays) <= 1) return EASTER
+        val dayDiff = kotlin.math.round((today.timeInMillis - easter.timeInMillis) / 86_400_000.0).toLong()
+        if (abs(dayDiff) <= 1) return EASTER
 
         return null
     }

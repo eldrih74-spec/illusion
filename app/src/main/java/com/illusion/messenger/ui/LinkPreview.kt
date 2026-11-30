@@ -34,11 +34,13 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.util.LruCache
 import com.illusion.messenger.theme.IllusionTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import java.io.ByteArrayOutputStream
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
@@ -51,11 +53,12 @@ import java.util.concurrent.TimeUnit
 object LinkPreview {
 
     data class Meta(val url: String, val title: String?, val description: String?, val imageUrl: String?, val siteName: String?)
+    private class Slot<T>(val v: T?)
 
-    // URL -> распарсенные метаданные (null = попытка была, но ничего не нашли/ошибка — не повторяем бесконечно)
-    private val metaCache = ConcurrentHashMap<String, Meta?>()
-    // URL картинки -> уже загруженный битмап
-    private val imgCache = ConcurrentHashMap<String, Bitmap?>()
+    // URL -> распарсенные метаданные (Slot(null) — попытка была, ConcurrentHashMap null не допускает)
+    private val metaCache = ConcurrentHashMap<String, Slot<Meta>>()
+    // URL картинки -> уже загруженный уменьшенный битмап
+    private val imgCache = LruCache<String, Slot<Bitmap>>(48)
 
     private val urlRegex = Regex("""https?://[^\s<>"]+""")
 
@@ -107,24 +110,61 @@ object LinkPreview {
     }
 
     private fun Reader.readText(maxChars: Int): String {
-        val buf = CharArray(maxChars)
-        val n = this.read(buf, 0, maxChars)
-        return if (n <= 0) "" else String(buf, 0, n)
+        val sb = StringBuilder()
+        val buf = CharArray(8192)
+        while (sb.length < maxChars) {
+            val need = minOf(buf.size, maxChars - sb.length)
+            val n = this.read(buf, 0, need)
+            if (n <= 0) break
+            sb.append(buf, 0, n)
+        }
+        return sb.toString()
     }
 
     private suspend fun fetchImage(url: String): Bitmap? = withContext(Dispatchers.IO) {
-        runCatching {
+        try {
             val req = Request.Builder().url(url).build()
             http.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) return@use null
-                resp.body?.byteStream()?.use { BitmapFactory.decodeStream(it) }
+                val stream = resp.body?.byteStream() ?: return@use null
+                val out = ByteArrayOutputStream()
+                val buf = ByteArray(16384)
+                var total = 0L
+                while (true) {
+                    val n = stream.read(buf)
+                    if (n < 0) break
+                    total += n
+                    if (total > 4L * 1024 * 1024) return@use null
+                    out.write(buf, 0, n)
+                }
+                val bytes = out.toByteArray()
+                if (bytes.isEmpty()) return@use null
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+                if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@use null
+                var sample = 1
+                while (bounds.outWidth / sample > 512 || bounds.outHeight / sample > 512) sample *= 2
+                val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
             }
-        }.getOrNull()
+        } catch (_: Throwable) {
+            null
+        }
     }
 
-    suspend fun load(url: String): Meta? = metaCache[url] ?: fetchMeta(url).also { metaCache[url] = it }
+    suspend fun load(url: String): Meta? {
+        metaCache[url]?.let { return it.v }
+        val res = fetchMeta(url)
+        metaCache[url] = Slot(res)
+        return res
+    }
 
-    suspend fun loadImage(url: String): Bitmap? = imgCache[url] ?: fetchImage(url).also { imgCache[url] = it }
+    suspend fun loadImage(url: String): Bitmap? {
+        imgCache.get(url)?.let { return it.v }
+        val res = fetchImage(url)
+        imgCache.put(url, Slot(res))
+        return res
+    }
 }
 
 private typealias Reader = java.io.BufferedReader
@@ -137,10 +177,8 @@ fun LinkPreviewCard(url: String, t: IllusionTheme, modifier: Modifier = Modifier
     val m = meta ?: return
     if (m.title == null && m.imageUrl == null) return
 
-    var bmp by remember(m.imageUrl) { mutableStateOf<Bitmap?>(null) }
-    if (m.imageUrl != null) {
-        val loaded by produceState<Bitmap?>(initialValue = null, m.imageUrl) { value = LinkPreview.loadImage(m.imageUrl) }
-        bmp = loaded
+    val bmp by produceState<Bitmap?>(initialValue = null, m.imageUrl) {
+        value = m.imageUrl?.let { LinkPreview.loadImage(it) }
     }
 
     Surface(
@@ -148,7 +186,9 @@ fun LinkPreviewCard(url: String, t: IllusionTheme, modifier: Modifier = Modifier
         shape = RoundedCornerShape(10.dp),
         modifier = modifier.widthIn(max = 280.dp).padding(top = 4.dp)
             .clickable {
-                runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(m.url))) }
+                if (m.url.startsWith("http://") || m.url.startsWith("https://")) {
+                    runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(m.url))) }
+                }
             }
     ) {
         Column(Modifier.padding(0.dp)) {

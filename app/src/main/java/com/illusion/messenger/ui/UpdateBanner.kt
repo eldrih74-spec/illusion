@@ -141,11 +141,12 @@ fun UpdateBanner(update: UpdateResult.Available, t: IllusionTheme, onDismiss: ()
                                         scope.launch {
                                             val file = UpdateChecker.downloadApk(ctx, update.apkUrl) { p -> downloadProgress = p }
                                             downloading = false
-                                            if (file != null) { UpdateChecker.install(ctx, file); onDismiss() }
+                                            if (file != null && UpdateChecker.install(ctx, file)) onDismiss()
                                         }
                                     } else {
-                                        android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(update.url))
-                                            .let { ctx.startActivity(it) }
+                                        runCatching {
+                                            ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(update.url)))
+                                        }
                                         onDismiss()
                                     }
                                 }

@@ -90,6 +90,7 @@ private fun UserProfileBody(nav: Nav, peerId: String) {
     // Значок и фон профиля собеседник теперь настраивает только у себя — здесь их больше не выбрать.
     var showPeerDecoration by remember { mutableStateOf(false) }
     var viewer by remember { mutableStateOf<File?>(null) }
+    var viewerSecure by remember { mutableStateOf(false) }
     var pendingVideo by remember { mutableStateOf(false) }
 
     val callPerms = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { res ->
@@ -155,10 +156,11 @@ private fun UserProfileBody(nav: Nav, peerId: String) {
         // ---------- Безопасность ----------
         SectionHeader(s["safety_code"])
         val ik = peer?.identityKey
+        val ikBytes = ik?.let { P2PNode.tryUnb64(it) }
         Column(Modifier.padding(horizontal = 16.dp).fillMaxWidth().clip(RoundedCornerShape(18.dp))
             .background(Color(t.bubbleIn)).padding(14.dp)) {
-            if (ik != null) {
-                Text(Identity.safetyCode(app.identity.publicKey, P2PNode.unb64(ik)), color = Color(t.text),
+            if (ikBytes != null) {
+                Text(Identity.safetyCode(app.identity.publicKey, ikBytes), color = Color(t.text),
                     fontSize = 18.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(6.dp))
                 Text(s["safety_hint"], color = Color(t.secondary), fontSize = 13.sp)
@@ -191,7 +193,7 @@ private fun UserProfileBody(nav: Nav, peerId: String) {
                             val f = store.media(m.file!!)
                             val img = remember(m.file) { Images.load(f, 360) }
                             Box(Modifier.weight(1f).aspectRatio(1f).clip(RoundedCornerShape(12.dp)).background(Color(t.bubbleIn))
-                                .clickable { viewer = f }) {
+                                .clickable { viewer = f; viewerSecure = m.expiresAt > 0 }) {
                                 if (img != null) Image(img, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                             }
                         }
@@ -219,7 +221,7 @@ private fun UserProfileBody(nav: Nav, peerId: String) {
         Spacer(Modifier.height(32.dp))
     }
 
-    viewer?.let { f -> PhotoViewer(f) { viewer = null } }
+    viewer?.let { f -> PhotoViewer(f, secure = viewerSecure) { viewer = null; viewerSecure = false } }
     if (showSound) ChatSoundDialog(peerId, onDismiss = { showSound = false })
     if (showMute) MuteDialog(peerId, onDismiss = { showMute = false })
     if (showPeerDecoration) PeerDecorationDialog(peerId, onDismiss = { showPeerDecoration = false })

@@ -2,6 +2,8 @@ package com.illusion.messenger.ui
 
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.StartOffset
+import androidx.compose.animation.core.StartOffsetType
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
@@ -56,6 +58,7 @@ fun SeasonalDim(theme: SeasonalTheme, modifier: Modifier = Modifier) {
  */
 @Composable
 fun SeasonalParticles(theme: SeasonalTheme, modifier: Modifier = Modifier, count: Int = 10, alpha: Float = 0.85f) {
+    if (theme.particles.isEmpty()) return
     BoxWithConstraints(modifier) {
         val widthPx = constraints.maxWidth.toFloat().coerceAtLeast(1f)
         val heightPx = constraints.maxHeight.toFloat().coerceAtLeast(1f)
@@ -75,8 +78,9 @@ fun SeasonalParticles(theme: SeasonalTheme, modifier: Modifier = Modifier, count
                 val progress by infinite.animateFloat(
                     initialValue = 0f, targetValue = 1f,
                     animationSpec = infiniteRepeatable(
-                        animation = tween(durMs, delayMillis = delayMs, easing = LinearEasing),
-                        repeatMode = RepeatMode.Restart
+                        animation = tween(durMs, easing = LinearEasing),
+                        repeatMode = RepeatMode.Restart,
+                        initialStartOffset = StartOffset(delayMs, StartOffsetType.FastForward)
                     ), label = "p"
                 )
                 // Мягкое мерцание яркости — добавляет праздничного "сияющего" эффекта,

@@ -89,8 +89,9 @@ fun PinnedBar(pinned: List<ChatMessage>, index: Int, preview: (ChatMessage) -> S
             AnimatedContent(targetState = m, transitionSpec = {
                 (slideInVertically { it / 2 } + fadeIn()) togetherWith (slideOutVertically { -it / 2 } + fadeOut())
             }, label = "pin", modifier = Modifier.weight(1f)) { mm ->
+                val num = pinned.indexOf(mm)
                 Column {
-                    Text(s["pinned_msg"] + if (pinned.size > 1) " #" + (pinned.indexOf(mm) + 1) else "",
+                    Text(s["pinned_msg"] + if (pinned.size > 1 && num >= 0) " #${num + 1}" else "",
                         color = Color(t.accent), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
                     Text(preview(mm), color = Color(t.text), fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
@@ -122,7 +123,7 @@ fun PinnedListDialog(pinned: List<ChatMessage>, nameOf: (ChatMessage) -> String,
             Text(s["pinned_list"] + " · " + pinned.size, color = Color(t.text), fontSize = 19.sp, fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp))
             LazyColumn(Modifier.fillMaxWidth().heightIn(max = 420.dp)) {
-                items(pinned.asReversed(), key = { it.id }) { m ->
+                items(pinned.asReversed().distinctBy { it.id }, key = { it.id }) { m ->
                     Row(Modifier.roundedRow().clickable { onJump(m) }.padding(horizontal = 10.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically) {
                         Box(Modifier.size(34.dp).clip(RoundedCornerShape(11.dp)).background(Color(t.accent).copy(alpha = 0.14f)),

@@ -33,6 +33,7 @@ import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -296,7 +297,8 @@ object NotoEmoji {
     // ---------------- Анимированные ----------------
     private const val CACHE_LIMIT = 60L * 1024 * 1024
     private lateinit var dir: File
-    private val main = Handler(Looper.getMainLooper())
+    internal val main = Handler(Looper.getMainLooper())
+    private val cacheLock = Any()
     private val io = Executors.newFixedThreadPool(2)
     private val loading: MutableSet<String> = ConcurrentHashMap.newKeySet()
     private val failedAt = ConcurrentHashMap<String, Long>()
@@ -341,20 +343,29 @@ object NotoEmoji {
     }
 
     /** Повреждённый файл: удаляем, чтобы скачать заново. */
-    fun drop(cp: String) { file(cp).delete(); main.post { ready.remove(cp) } }
+    fun drop(cp: String) {
+        synchronized(cacheLock) { runCatching { file(cp).delete() } }
+        main.post { ready.remove(cp) }
+    }
 
     private fun prune() {
-        val files = dir.listFiles()?.filter { it.name.endsWith(".webp") } ?: return
-        var total = files.sumOf { it.length() }
-        if (total <= CACHE_LIMIT) return
-        files.sortedBy { it.lastModified() }.forEach { f ->
-            if (total <= CACHE_LIMIT * 3 / 4) return
-            total -= f.length(); f.delete()
+        synchronized(cacheLock) {
+            val files = dir.listFiles()?.filter { it.name.endsWith(".webp") } ?: return
+            var total = files.sumOf { it.length() }
+            if (total <= CACHE_LIMIT) return
+            files.sortedBy { it.lastModified() }.forEach { f ->
+                if (total <= CACHE_LIMIT * 3 / 4) return
+                total -= f.length()
+                runCatching { f.delete() }
+            }
         }
     }
 
-    fun cacheBytes(): Long = dir.listFiles()?.sumOf { it.length() } ?: 0L
-    fun clearCache() { dir.listFiles()?.forEach { it.delete() }; ready.clear() }
+    fun cacheBytes(): Long = synchronized(cacheLock) { dir.listFiles()?.sumOf { it.length() } ?: 0L }
+    fun clearCache() {
+        synchronized(cacheLock) { dir.listFiles()?.forEach { runCatching { it.delete() } } }
+        if (Looper.myLooper() == Looper.getMainLooper()) ready.clear() else main.post { ready.clear() }
+    }
 
     /** Сообщение состоит только из 1–3 смайликов (наших или своих :code:) — показываем крупно, без «пузыря». */
     fun bigEmojiTokens(text: String, customCodes: Set<String>): List<String>? {
@@ -415,12 +426,19 @@ private fun AnimatedSource(
     val px = with(LocalDensity.current) { size.roundToPx() }.coerceIn(16, 512)
     val drawable by produceState<Drawable?>(null, key, px) {
         value = withContext(Dispatchers.IO) {
-            runCatching {
+            try {
                 ImageDecoder.decodeDrawable(source()) { d, _, _ ->
                     d.setTargetSize(px, px)
-                    d.allocator = ImageDecoder.ALLOCATOR_DEFAULT
+                    d.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
                 }
-            }.onFailure { onFail() }.getOrNull()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                onFail()
+                null
+            } catch (_: Throwable) {
+                null
+            }
         }
     }
     val d = drawable
@@ -430,8 +448,8 @@ private fun AnimatedSource(
     val cb = remember(d) {
         object : Drawable.Callback {
             override fun invalidateDrawable(who: Drawable) { tick++ }
-            override fun scheduleDrawable(who: Drawable, what: Runnable, `when`: Long) { Handler(Looper.getMainLooper()).postAtTime(what, `when`) }
-            override fun unscheduleDrawable(who: Drawable, what: Runnable) { Handler(Looper.getMainLooper()).removeCallbacks(what) }
+            override fun scheduleDrawable(who: Drawable, what: Runnable, `when`: Long) { NotoEmoji.main.postAtTime(what, `when`) }
+            override fun unscheduleDrawable(who: Drawable, what: Runnable) { NotoEmoji.main.removeCallbacks(what) }
         }
     }
     DisposableEffect(d) {

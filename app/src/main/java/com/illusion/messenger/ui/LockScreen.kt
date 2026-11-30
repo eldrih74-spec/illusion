@@ -88,7 +88,7 @@ fun LockScreen() {
                     Box(
                         Modifier.size(76.dp).clip(CircleShape)
                             .background(if (k.isEmpty()) Color.Transparent else Color.White.copy(alpha = 0.12f))
-                            .clickable(enabled = k.isNotEmpty()) { if (k == "<") pin = pin.dropLast(1) else press(k) },
+                            .clickable(enabled = k.isNotEmpty() && !busy) { if (k == "<") pin = pin.dropLast(1) else press(k) },
                         contentAlignment = Alignment.Center
                     ) {
                         if (k == "<") Icon(Ic.Backspace, null, tint = Color.White)

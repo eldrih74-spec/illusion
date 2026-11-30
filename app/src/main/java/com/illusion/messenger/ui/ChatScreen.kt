@@ -61,11 +61,7 @@ import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.graphics.Matrix
-import android.graphics.SurfaceTexture
-import android.media.MediaPlayer
 import android.provider.MediaStore
-import android.view.TextureView
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -112,7 +108,6 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.ScrollableTabRow
 import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
@@ -126,6 +121,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -272,7 +268,6 @@ private fun ChatScreenBody(nav: Nav, peerId: String) {
     var recElapsed by remember { mutableLongStateOf(0L) }
     // Путь, а не File: так он переживает пересоздание экрана, пока открыта камера
     var pendingVideoPath by rememberSaveable { mutableStateOf<String?>(null) }
-    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var lastTypingSent by remember { mutableLongStateOf(0L) }
     val listState = rememberLazyListState()
 
@@ -328,20 +323,32 @@ private fun ChatScreenBody(nav: Nav, peerId: String) {
             }
         }
     }
-    val isTyping = (store.typing[peerId] ?: 0L) > now - 5000
+    val lastTyping = store.typing[peerId] ?: 0L
+    var isTyping by remember(peerId) { mutableStateOf(false) }
+    LaunchedEffect(lastTyping) {
+        val rem = lastTyping + 5000L - System.currentTimeMillis()
+        if (rem > 0L) {
+            isTyping = true
+            delay(rem)
+        }
+        isTyping = false
+    }
 
     DisposableEffect(peerId) {
         store.activeChat = peerId
         onDispose { store.activeChat = null; recorder.cancel(); AudioPlayer.stop(); node.stopActivity(peerId) }
     }
-    LaunchedEffect(Unit) { while (true) { delay(1000); now = System.currentTimeMillis() } }
+    var prevMsgCount by remember(peerId) { mutableIntStateOf(allMsgs.size) }
     LaunchedEffect(allMsgs.size, store.appForeground) {
         if (store.appForeground) {
             store.clearUnread(peerId)
             Notifier.cancel(ctx, peerId)
             node.markRead(peerId, allMsgs.filter { !it.outgoing && it.status < MsgStatus.READ }.map { it.id })
         }
-        if (allMsgs.isNotEmpty() && !searchMode) listState.animateScrollToItem(0)
+        if (allMsgs.size > prevMsgCount && !searchMode) {
+            listState.animateScrollToItem(0)
+        }
+        prevMsgCount = allMsgs.size
     }
     // «Выбирает смайлик…» / «выбирает стикер…» — пока открыта панель (вкладка «Стикеры» — стикер)
     LaunchedEffect(panel, panelTab, recording) {
@@ -490,8 +497,9 @@ private fun ChatScreenBody(nav: Nav, peerId: String) {
      * (оно нужно нам для видеозвонков), но ещё не получило его — иначе SecurityException и вылет.
      * Поэтому сначала спрашиваем камеру (и микрофон — для звука в видео).
      */
-    val videoPermissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { res ->
-        if (res[Manifest.permission.CAMERA] == true) launchVideoCamera() else toast(ctx, s["camera_permission"])
+    val videoPermissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        val hasCamera = ContextCompat.checkSelfPermission(ctx, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+        if (hasCamera) launchVideoCamera() else toast(ctx, s["camera_permission"])
     }
     fun recordVideo() {
         AudioPlayer.stop()
@@ -542,8 +550,10 @@ private fun ChatScreenBody(nav: Nav, peerId: String) {
 
     fun insert(str: String) {
         val sel = text.selection
-        val nt = text.text.replaceRange(sel.min, sel.max, str)
-        text = TextFieldValue(nt, TextRange(sel.min + str.length))
+        val start = sel.min.coerceIn(0, text.text.length)
+        val end = sel.max.coerceIn(start, text.text.length)
+        val nt = text.text.replaceRange(start, end, str)
+        text = TextFieldValue(nt, TextRange((start + str.length).coerceIn(0, nt.length)))
     }
 
     fun sendText() {
@@ -605,7 +615,7 @@ private fun ChatScreenBody(nav: Nav, peerId: String) {
                         top = topInset + 6.dp, bottom = bottomInset + 6.dp
                     )
                 ) {
-                    itemsIndexed(rev, key = { _, m -> m.id }) { idx, m ->
+                    itemsIndexed(rev.distinctBy { it.id }, key = { _, m -> m.id }) { idx, m ->
                         val isSel = m.id in selected
                         val hl by animateFloatAsState(if (highlightId == m.id) 1f else 0f, tween(450), label = "hl")
                         val older = rev.getOrNull(idx + 1)
@@ -633,7 +643,7 @@ private fun ChatScreenBody(nav: Nav, peerId: String) {
                                     MessageBubble(m, nameOf, showSender = isGroup,
                                         groupedAbove = groupedAbove, groupedBelow = groupedBelow,
                                         onMenu = { row, bubble -> menuRow = row; menuBubble = bubble; menuFor = m },
-                                        onOpenPhoto = { viewer = it },
+                                        onOpenPhoto = { f, sec -> viewer = f; viewerSecure = sec },
                                         onLongPress = if (quickSelect) ({ haptic.performHapticFeedback(HapticFeedbackType.LongPress); if (!isSel) selected.add(m.id) }) else null)
                                 }
                                 // В режиме выделения любое нажатие по строке — отметить / снять отметку
@@ -921,9 +931,16 @@ private fun ChatScreenBody(nav: Nav, peerId: String) {
                     onTab = { panelTab = it },
                     onEmoji = { insert(it) },
                     onSticker = { file ->
-                        val src = store.media(file)
-                        if (src.exists()) node.send(peerId, MsgKind.STICKER, "",
-                            store.saveMedia(src.readBytes(), file.substringAfterLast('.', "webp")), replyTo = takeReply())
+                        val reply = takeReply()
+                        scope.launch {
+                            val saved = withContext(Dispatchers.IO) {
+                                val src = store.media(file)
+                                if (src.exists()) runCatching {
+                                    store.saveMedia(src.readBytes(), file.substringAfterLast('.', "webp"))
+                                }.getOrNull() else null
+                            }
+                            if (saved != null) node.send(peerId, MsgKind.STICKER, "", saved, replyTo = reply)
+                        }
                     },
                     onCreateEmoji = { nav.go(Screen.Creator(sticker = false, packId = null)) },
                     onManageStickers = { nav.go(Screen.StickerManager) }
@@ -1025,7 +1042,7 @@ private fun ChatScreenBody(nav: Nav, peerId: String) {
                 onReact = { e -> node.react(peerId, m.id, if (m.reactions[store.myId] == e) null else e) },
                 groups = groups, onDismiss = { menuFor = null }
             ) {
-                MessageBubble(m, nameOf, showSender = isGroup, onMenu = { _, _ -> menuFor = null }, onOpenPhoto = {})
+                MessageBubble(m, nameOf, showSender = isGroup, onMenu = { _, _ -> menuFor = null }, onOpenPhoto = { _, _ -> })
             }
         }
 
@@ -1068,8 +1085,9 @@ private fun ChatScreenBody(nav: Nav, peerId: String) {
             text = {
                 Column {
                     val ik = peer?.identityKey
-                    if (ik != null) {
-                        Text(Identity.safetyCode(app.identity.publicKey, P2PNode.unb64(ik)),
+                    val ikBytes = ik?.let { P2PNode.tryUnb64(it) }
+                    if (ikBytes != null) {
+                        Text(Identity.safetyCode(app.identity.publicKey, ikBytes),
                             fontSize = 19.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold)
                         Spacer(Modifier.height(8.dp))
                         Text(s["safety_hint"])
@@ -1162,10 +1180,7 @@ private fun ChatScreenBody(nav: Nav, peerId: String) {
                                         if (Build.VERSION.SDK_INT >= 29) {
                                             ctx.contentResolver.loadThumbnail(uri, android.util.Size(240, 240), null).asImageBitmap()
                                         } else {
-                                            ctx.contentResolver.openInputStream(uri)?.use { stream ->
-                                                val opts = BitmapFactory.Options().apply { inSampleSize = 4 }
-                                                BitmapFactory.decodeStream(stream, null, opts)?.asImageBitmap()
-                                            }
+                                            Images.loadSquare(ctx, uri, 240)
                                         }
                                     }.getOrNull()
                                 }
@@ -1284,7 +1299,7 @@ private fun Reactions(m: ChatMessage) {
 @Composable
 fun MessageBubble(m: ChatMessage, nameOf: (ChatMessage) -> String, showSender: Boolean,
                   groupedAbove: Boolean = false, groupedBelow: Boolean = false,
-                  onMenu: (row: Rect, bubble: Rect) -> Unit, onOpenPhoto: (File) -> Unit, onLongPress: (() -> Unit)? = null) {
+                  onMenu: (row: Rect, bubble: Rect) -> Unit, onOpenPhoto: (File, Boolean) -> Unit, onLongPress: (() -> Unit)? = null) {
     val t = LocalAppTheme.current
     val ctx = LocalContext.current
     val store = IllusionApp.instance.store
@@ -1296,7 +1311,7 @@ fun MessageBubble(m: ChatMessage, nameOf: (ChatMessage) -> String, showSender: B
     val bubbleColor = Color(if (m.outgoing) t.bubbleOut else t.bubbleIn)
     val file = m.file?.let { store.media(it) }
     var showFile by remember(m.id) { mutableStateOf(false) }
-    if (showFile && file != null) FileViewer(file, m.fileName) { showFile = false }
+    if (showFile && file != null) FileViewer(file, m.fileName, secure = m.expiresAt > 0) { showFile = false }
     // Где на экране строка и сам «пузырь» — по ним стеклянное меню встаёт ровно на место сообщения
     var rowRect by remember { mutableStateOf(Rect.Zero) }
     var bubbleRect by remember { mutableStateOf(Rect.Zero) }
@@ -1305,7 +1320,7 @@ fun MessageBubble(m: ChatMessage, nameOf: (ChatMessage) -> String, showSender: B
     val openMenuWithHaptic: () -> Unit = { haptic.performHapticFeedback(HapticFeedbackType.LongPress); openMenu() }
     // Одно нажатие — меню. Фото, файл и видео-кружок по нажатию открываются, меню (и реакции) у них — долгим нажатием
     val click: () -> Unit = when {
-        m.kind == MsgKind.PHOTO && file != null -> ({ onOpenPhoto(file) })
+        m.kind == MsgKind.PHOTO && file != null -> ({ onOpenPhoto(file, m.expiresAt > 0) })
         m.kind == MsgKind.FILE && file != null -> ({ showFile = true })
         else -> openMenu
     }
@@ -1385,8 +1400,11 @@ fun MessageBubble(m: ChatMessage, nameOf: (ChatMessage) -> String, showSender: B
                             }
                         }
                         MsgKind.PHOTO -> {
-                            val img = remember(m.file) { file?.let { Images.load(it, 1024) } }
-                            if (img != null) Image(img, null,
+                            val img by produceState<ImageBitmap?>(null, m.file) {
+                                value = withContext(Dispatchers.IO) { file?.let { Images.load(it, 1024) } }
+                            }
+                            val loaded = img
+                            if (loaded != null) Image(loaded, null,
                                 Modifier.widthIn(max = 280.dp).heightIn(max = 340.dp).clip(RoundedCornerShape(12.dp)),
                                 contentScale = ContentScale.Fit)
                             else Text("📷", fontSize = 48.sp)
@@ -1457,7 +1475,7 @@ fun EmojiText(text: String, color: Color, fontSize: TextUnit = 16.sp) {
         InlineTextContent(Placeholder(sz, sz, PlaceholderVerticalAlign.Center)) {
             if (id.startsWith("c:")) {
                 val code = id.removePrefix("c:")
-                val mediaFile = remember(code) { emojiMap[code]?.let { store.media(it.file) } }
+                val mediaFile = remember(code, emojiMap[code]?.file) { emojiMap[code]?.let { store.media(it.file) } }
                 if (mediaFile != null && mediaFile.exists()) StickerImage(mediaFile, Modifier.fillMaxSize(), 128)
             } else {
                 val e = NotoEmoji.ALL.firstOrNull { it.cp == id.removePrefix("n:") }
@@ -1494,7 +1512,9 @@ fun VoiceBubble(file: File) {
     val s = LocalStrings.current
     val playing = AudioPlayer.current == file.absolutePath
     var progress by remember { mutableFloatStateOf(0f) }
-    val duration = remember(file) { Images.durationMs(file) }
+    val duration by produceState(0L, file.absolutePath) {
+        value = withContext(Dispatchers.IO) { Images.durationMs(file) }
+    }
     val bars = remember(file) { val r = Random(file.name.hashCode()); List(32) { 0.25f + r.nextFloat() * 0.75f } }
     LaunchedEffect(playing) {
         if (playing) while (true) { progress = AudioPlayer.position(); delay(100) } else progress = 0f
@@ -1590,8 +1610,9 @@ private fun VoiceTranscribeRow(file: File, t: IllusionTheme, s: Strings) {
         )
     }
 
+    val readyText = text
     when {
-        text != null -> Text(text!!, fontSize = 13.sp, color = Color(t.text), modifier = Modifier.padding(top = 4.dp))
+        readyText != null -> Text(readyText, fontSize = 13.sp, color = Color(t.text), modifier = Modifier.padding(top = 4.dp))
         else -> Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 2.dp).clickable(enabled = !busy) {
             if (com.illusion.messenger.voice.VoiceTranscriber.isModelReady(ctx, lang)) runTranscribe() else askDownload = true
         }) {
@@ -1625,53 +1646,33 @@ fun SpeedBadge(speed: Float, modifier: Modifier = Modifier, onClick: () -> Unit)
 @Composable
 fun VideoCircle(file: File) {
     var playing by remember { mutableStateOf(false) }
-    val thumb = remember(file) { Images.videoThumb(file) }
+    val thumb by produceState<ImageBitmap?>(null, file.absolutePath) {
+        value = withContext(Dispatchers.IO) { Images.videoThumb(file) }
+    }
     val speed = PlaybackSpeed.value
     Box(
         Modifier.size(220.dp).clip(CircleShape).background(Color.Black).clickable { playing = !playing },
         contentAlignment = Alignment.Center
     ) {
         if (playing) {
-            val player = remember { MediaPlayer() }
-            DisposableEffect(player) { onDispose { runCatching { player.release() } } }
-            LaunchedEffect(speed) { runCatching { player.playbackParams = player.playbackParams.setSpeed(speed) } }
-            AndroidView(modifier = Modifier.fillMaxSize(), factory = { c ->
-                TextureView(c).apply {
-                    val view = this
-                    surfaceTextureListener = object : TextureView.SurfaceTextureListener {
-                        override fun onSurfaceTextureAvailable(st: SurfaceTexture, w: Int, h: Int) {
-                            try {
-                                player.setDataSource(file.absolutePath)
-                                player.setSurface(android.view.Surface(st))
-                                player.setOnVideoSizeChangedListener { _, vw, vh -> centerCrop(view, vw, vh) }
-                                player.setOnCompletionListener { playing = false }
-                                player.prepare()
-                                player.start()
-                                runCatching { player.playbackParams = player.playbackParams.setSpeed(speed) }
-                            } catch (e: Exception) { playing = false }
-                        }
-                        override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) {}
-                        override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean = true
-                        override fun onSurfaceTextureUpdated(st: SurfaceTexture) {}
-                    }
-                }
-            })
+            SafeVideoSurface(
+                file = file,
+                modifier = Modifier.fillMaxSize(),
+                looping = false,
+                muted = false,
+                playing = true,
+                speed = speed,
+                onCompletion = { playing = false },
+                onError = { playing = false }
+            )
             SpeedBadge(speed, modifier = Modifier.align(Alignment.TopEnd).padding(14.dp)) { PlaybackSpeed.cycle() }
         } else {
-            if (thumb != null) Image(thumb, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            thumb?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
             Box(Modifier.size(52.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.45f)), contentAlignment = Alignment.Center) {
                 Icon(Ic.PlayArrow, null, tint = Color.White, modifier = Modifier.size(34.dp))
             }
         }
     }
-}
-
-private fun centerCrop(v: TextureView, vw: Int, vh: Int) {
-    if (vw <= 0 || vh <= 0 || v.width == 0 || v.height == 0) return
-    val viewW = v.width.toFloat()
-    val viewH = v.height.toFloat()
-    val scale = maxOf(viewW / vw, viewH / vh)
-    v.setTransform(Matrix().apply { setScale(vw * scale / viewW, vh * scale / viewH, viewW / 2f, viewH / 2f) })
 }
 
 /** Панель: стандартные эмодзи / мои смайлики / стикеры. */
@@ -1726,7 +1727,7 @@ fun EmojiStickerPanel(
             }
             1 -> LazyVerticalGrid(GridCells.Adaptive(56.dp), Modifier.fillMaxSize().padding(4.dp)) {
                 item { AddTile(56.dp, onCreateEmoji) }
-                gridItems(store.emojis.toList(), key = { it.code }) { e ->
+                gridItems(store.emojis.distinctBy { it.code }, key = { it.code }) { e ->
                     val animatedFile = remember(e.file) { store.media(e.file) }
                     Column(
                         Modifier.combinedClickable(onClick = { onEmoji(":${e.code}: ") }, onLongClick = { toggleFavEmoji(":${e.code}:") })
@@ -1758,7 +1759,7 @@ fun EmojiStickerPanel(
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text(s["no_packs"], color = Color(t.secondary)) }
                 } else LazyVerticalGrid(GridCells.Adaptive(84.dp), Modifier.fillMaxSize()) {
                     item { AddTile(84.dp, onManageStickers) }
-                    gridItems(pack.stickers, key = { it.id }) { st ->
+                    gridItems(pack.stickers.distinctBy { it.id }, key = { it.id }) { st ->
                         Box(
                             Modifier.size(84.dp)
                                 .combinedClickable(onClick = { onSticker(st.file) }, onLongClick = { toggleFavSticker(st.file) })
@@ -1783,9 +1784,9 @@ fun EmojiStickerPanel(
             }
             // «Хлам»: избранные эмодзи и стикеры, добавленные долгим нажатием в других вкладках.
             else -> {
-                val favEmoji = store.favoriteEmoji.toList()
+                val favEmoji = store.favoriteEmoji.distinct()
                 val favStickerFiles = store.favoriteStickers.toSet()
-                val favStickers = store.packs.flatMap { it.stickers }.filter { it.file in favStickerFiles }
+                val favStickers = store.packs.flatMap { it.stickers }.filter { it.file in favStickerFiles }.distinctBy { it.id }
                 if (favEmoji.isEmpty() && favStickers.isEmpty()) {
                     Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
                         Text(s["trash_empty"], color = Color(t.secondary), textAlign = TextAlign.Center)
@@ -1832,8 +1833,9 @@ private fun EmojiSearchRow(query: String, onPick: (String) -> Unit) {
     val store = IllusionApp.instance.store
     val t = LocalAppTheme.current
     val custom = remember(query, store.emojis.size) {
-        if (query.isBlank()) store.emojis.toList().take(16)
-        else store.emojis.filter { it.code.contains(query, ignoreCase = true) }.take(16)
+        val list = if (query.isBlank()) store.emojis.toList()
+        else store.emojis.filter { it.code.contains(query, ignoreCase = true) }
+        list.distinctBy { it.code }.take(16)
     }
     val standard = remember(query) { searchStandardEmoji(query, 24) }
     if (custom.isEmpty() && standard.isEmpty()) return

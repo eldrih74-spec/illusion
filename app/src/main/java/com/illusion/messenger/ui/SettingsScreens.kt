@@ -19,8 +19,8 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import com.illusion.messenger.backup.Backup
 import com.illusion.messenger.data.Avatars
 import com.illusion.messenger.media.Images
-import com.illusion.messenger.service.IllusionService
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import android.net.Uri
 import androidx.compose.foundation.background
@@ -526,11 +526,13 @@ fun SettingsAboutScreen(nav: Nav) {
                         scope.launch {
                             val file = UpdateChecker.downloadApk(ctx, u.apkUrl) { p -> downloadProgress = p }
                             downloading = false
-                            if (file != null) { update = null; UpdateChecker.install(ctx, file); toast(ctx, s["install_permission_hint"]) }
-                            else toast(ctx, s["update_download_failed"])
+                            if (file != null && UpdateChecker.install(ctx, file)) {
+                                update = null
+                                toast(ctx, s["install_permission_hint"])
+                            } else toast(ctx, s["update_download_failed"])
                         }
                     } else {
-                        ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(u.url)))
+                        runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(u.url))) }
                         update = null
                     }
                 }) { Text(if (u.apkUrl != null) s["download_install"] else s["open_release_page"]) }
@@ -546,43 +548,60 @@ fun SettingsAboutScreen(nav: Nav) {
 fun PinDialog(onDismiss: () -> Unit) {
     val lock = IllusionApp.instance.lock
     val s = LocalStrings.current
+    val scope = rememberCoroutineScope()
     var cur by remember { mutableStateOf("") }
     var p1 by remember { mutableStateOf("") }
     var p2 by remember { mutableStateOf("") }
     var err by remember { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf(false) }
     val digits = KeyboardOptions(keyboardType = KeyboardType.NumberPassword)
     fun clean(v: String) = v.filter { it.isDigit() }.take(8)
 
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { if (!busy) onDismiss() },
         title = { Text(s["pin_code"]) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 if (lock.enabled) OutlinedTextField(cur, { cur = clean(it) }, label = { Text(s["current_pin"]) }, singleLine = true,
-                    visualTransformation = PasswordVisualTransformation(), keyboardOptions = digits)
+                    enabled = !busy, visualTransformation = PasswordVisualTransformation(), keyboardOptions = digits)
                 OutlinedTextField(p1, { p1 = clean(it) }, label = { Text(s["new_pin"]) }, singleLine = true,
-                    visualTransformation = PasswordVisualTransformation(), keyboardOptions = digits)
+                    enabled = !busy, visualTransformation = PasswordVisualTransformation(), keyboardOptions = digits)
                 OutlinedTextField(p2, { p2 = clean(it) }, label = { Text(s["repeat_pin"]) }, singleLine = true,
-                    visualTransformation = PasswordVisualTransformation(), keyboardOptions = digits)
+                    enabled = !busy, visualTransformation = PasswordVisualTransformation(), keyboardOptions = digits)
                 err?.let { Text(it, color = Color(0xFFE53935)) }
             }
         },
         confirmButton = {
-            TextButton(onClick = {
-                err = when {
-                    lock.enabled && !lock.check(cur) -> s["wrong_pin"]
-                    p1.length !in 4..8 -> s["pin_invalid"]
-                    p1 != p2 -> s["pin_mismatch"]
-                    else -> { lock.setPin(p1); onDismiss(); null }
+            TextButton(enabled = !busy, onClick = {
+                if (p1.length !in 4..8) { err = s["pin_invalid"]; return@TextButton }
+                if (p1 != p2) { err = s["pin_mismatch"]; return@TextButton }
+                busy = true; err = null
+                scope.launch {
+                    val curOk = withContext(Dispatchers.Default) { !lock.enabled || lock.check(cur) }
+                    if (!curOk) { busy = false; err = s["wrong_pin"]; return@launch }
+                    withContext(Dispatchers.Default) { lock.setPin(p1) }
+                    busy = false
+                    onDismiss()
                 }
             }) { Text(s["save"]) }
         },
         dismissButton = {
             Row {
-                if (lock.enabled) TextButton(onClick = {
-                    if (lock.check(cur)) { lock.disable(); onDismiss() } else err = s["wrong_pin"]
+                if (lock.enabled) TextButton(enabled = !busy, onClick = {
+                    busy = true; err = null
+                    scope.launch {
+                        val curOk = withContext(Dispatchers.Default) { lock.check(cur) }
+                        if (curOk) {
+                            withContext(Dispatchers.Default) { lock.disable() }
+                            busy = false
+                            onDismiss()
+                        } else {
+                            busy = false
+                            err = s["wrong_pin"]
+                        }
+                    }
                 }) { Text(s["disable_pin"], color = Color(0xFFE53935)) }
-                TextButton(onClick = onDismiss) { Text(s["cancel"]) }
+                TextButton(enabled = !busy, onClick = onDismiss) { Text(s["cancel"]) }
             }
         }
     )
@@ -611,7 +630,7 @@ fun ThemesScreen(nav: Nav) {
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            gridItems(tm.themes.toList(), key = { it.id }) { th ->
+            gridItems(tm.themes.distinctBy { it.id }, key = { it.id }) { th ->
                 ThemeCard(
                     th = th,
                     selected = tm.currentId == th.id,
@@ -827,7 +846,7 @@ fun LanguagesScreen(nav: Nav) {
             }) { Icon(Ic.ContentPaste, null, tint = Color.White) }
         })
         LazyColumn(Modifier.fillMaxSize()) {
-            items(lm.langs.toList(), key = { it.code }) { l ->
+            items(lm.langs.distinctBy { it.code }, key = { it.code }) { l ->
                 Row(
                     Modifier.fillMaxWidth().clickable { lm.select(l.code) }.padding(horizontal = 8.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically
@@ -902,8 +921,11 @@ fun LangEditScreen(nav: Nav, code: String) {
     val edits = remember { mutableStateMapOf<String, String>().apply { BaseStrings.ru.keys.forEach { k -> put(k, orig.strings[k] ?: BaseStrings.ru[k] ?: "") } } }
     var name by remember { mutableStateOf(orig.name) }
     var filter by remember { mutableStateOf("") }
-    val keys = BaseStrings.ru.keys.filter {
-        filter.isBlank() || it.contains(filter, true) || (edits[it] ?: "").contains(filter, true) || (BaseStrings.ru[it] ?: "").contains(filter, true)
+    val filterSnapshot = remember(filter) { edits.toMap() }
+    val keys = remember(filter, filterSnapshot) {
+        BaseStrings.ru.keys.filter {
+            filter.isBlank() || it.contains(filter, true) || (filterSnapshot[it] ?: "").contains(filter, true) || (BaseStrings.ru[it] ?: "").contains(filter, true)
+        }
     }
 
     Column(Modifier.fillMaxSize()) {

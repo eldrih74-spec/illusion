@@ -20,7 +20,6 @@ import com.illusion.messenger.data.ChatMessage
 import com.illusion.messenger.data.MsgKind
 import com.illusion.messenger.data.MsgStatus
 import com.illusion.messenger.data.Store
-import com.illusion.messenger.i18n.Strings
 import com.illusion.messenger.notify.Notifier
 import com.illusion.messenger.p2p.P2PNode
 import com.illusion.messenger.service.IllusionService
@@ -70,7 +69,8 @@ class CallManager(private val ctx: Context, private val store: Store, private va
     var remoteVideo by mutableStateOf(false); private set
     var connectedAt by mutableLongStateOf(0L); private set
 
-    private var cid: String? = null
+    @Volatile private var cid: String? = null
+    @Volatile private var activePeerId: String? = null
     private var outgoing = false
     private var accepted = false
     private var startedAt = 0L
@@ -80,14 +80,14 @@ class CallManager(private val ctx: Context, private val store: Store, private va
     private val prefs = ctx.getSharedPreferences("illusion", Context.MODE_PRIVATE)
     private var eglBase: EglBase? = null
     private var factory: PeerConnectionFactory? = null
-    private var pc: PeerConnection? = null
+    @Volatile private var pc: PeerConnection? = null
     private var audioSource: AudioSource? = null
-    private var audioTrack: AudioTrack? = null
+    @Volatile private var audioTrack: AudioTrack? = null
     private var videoSource: VideoSource? = null
-    private var videoTrack: VideoTrack? = null
+    @Volatile private var videoTrack: VideoTrack? = null
     private var capturer: CameraVideoCapturer? = null
     private var surfaceHelper: SurfaceTextureHelper? = null
-    private var remoteTrack: VideoTrack? = null
+    @Volatile private var remoteTrack: VideoTrack? = null
     private var localRenderer: SurfaceViewRenderer? = null
     private var remoteRenderer: SurfaceViewRenderer? = null
     private val pendingIce = mutableListOf<IceCandidate>()
@@ -106,7 +106,7 @@ class CallManager(private val ctx: Context, private val store: Store, private va
         get() = prefs.getBoolean("stun", false)
         set(v) { prefs.edit().putBoolean("stun", v).apply() }
 
-    private fun s() = Strings(IllusionApp.instance.langs.current.strings)
+    private fun s() = IllusionApp.instance.langs.currentStringsSnapshot()
     private fun toast(key: String) = Toast.makeText(ctx, s()[key], Toast.LENGTH_SHORT).show()
 
     // ---------------------------------- Управление ----------------------------------
@@ -115,12 +115,16 @@ class CallManager(private val ctx: Context, private val store: Store, private va
         if (state != CallState.IDLE) return "call_busy_self"
         if (!node.isOnline(pid)) return "not_connected"
         if (node.peerVersion(pid) < 3) return "needs_update"
-        cid = UUID.randomUUID().toString()
+        val callCid = UUID.randomUUID().toString()
+        cid = callCid
+        activePeerId = pid
         peerId = pid; video = withVideo; outgoing = true; accepted = false
         startedAt = System.currentTimeMillis()
         speaker = withVideo
         state = CallState.OUTGOING
-        node.signal(pid, JSONObject().put("t", "call").put("cid", cid).put("video", withVideo)) { end("failed", send = false) }
+        node.signal(pid, JSONObject().put("t", "call").put("cid", callCid).put("video", withVideo)) {
+            if (cid == callCid) end("failed", send = false)
+        }
         main.postDelayed(ringTimeout, 45_000)
         IllusionService.callStarted(ctx, withVideo)
         return null
@@ -129,6 +133,7 @@ class CallManager(private val ctx: Context, private val store: Store, private va
     fun accept() {
         if (state != CallState.INCOMING) return
         val pid = peerId ?: return
+        val callCid = cid ?: return
         accepted = true
         stopRing()
         Notifier.cancelCall(ctx)
@@ -136,7 +141,10 @@ class CallManager(private val ctx: Context, private val store: Store, private va
         state = CallState.CONNECTING
         IllusionService.callStarted(ctx, video)
         createPc()
-        node.signal(pid, JSONObject().put("t", "call_ok").put("cid", cid)) { end("failed", send = false) }
+        if (pc == null) return
+        node.signal(pid, JSONObject().put("t", "call_ok").put("cid", callCid)) {
+            if (cid == callCid) end("failed", send = false)
+        }
         main.postDelayed(dropTimeout, 30_000)
     }
 
@@ -177,7 +185,8 @@ class CallManager(private val ctx: Context, private val store: Store, private va
                     node.signal(pid, JSONObject().put("t", "call_end").put("cid", o.optString("cid")).put("reason", "busy"))
                     return
                 }
-                cid = o.optString("cid"); peerId = pid; video = o.optBoolean("video")
+                val newCid = o.optString("cid").ifEmpty { UUID.randomUUID().toString() }
+                cid = newCid; activePeerId = pid; peerId = pid; video = o.optBoolean("video")
                 outgoing = false; accepted = false; startedAt = System.currentTimeMillis()
                 speaker = video
                 state = CallState.INCOMING
@@ -190,17 +199,19 @@ class CallManager(private val ctx: Context, private val store: Store, private va
                 state = CallState.CONNECTING
                 createPc()
                 main.postDelayed(dropTimeout, 30_000)
-                pc?.createOffer(Sdp(onCreate = { d -> setLocalAndSend(d) }), MediaConstraints())
+                val callCid = cid
+                pc?.createOffer(Sdp(callCid, onCreate = { d -> setLocalAndSend(d, callCid) }), MediaConstraints())
             }
             "call_sdp" -> if (matches(pid, o)) {
                 val p = pc ?: return
-                val type = SessionDescription.Type.fromCanonicalForm(o.optString("type"))
+                val callCid = cid
+                val type = runCatching { SessionDescription.Type.fromCanonicalForm(o.optString("type")) }.getOrNull() ?: return
                 val desc = SessionDescription(type, o.optString("sdp"))
-                p.setRemoteDescription(Sdp(onSet = {
+                p.setRemoteDescription(Sdp(callCid, onSet = {
                     remoteSet = true
-                    main.post { drainIce() }
+                    drainIce()
                     if (type == SessionDescription.Type.OFFER) {
-                        p.createAnswer(Sdp(onCreate = { d -> setLocalAndSend(d) }), MediaConstraints())
+                        pc?.createAnswer(Sdp(callCid, onCreate = { d -> setLocalAndSend(d, callCid) }), MediaConstraints())
                     }
                 }), desc)
             }
@@ -218,10 +229,12 @@ class CallManager(private val ctx: Context, private val store: Store, private va
         }
     }
 
-    private fun setLocalAndSend(d: SessionDescription) {
-        pc?.setLocalDescription(Sdp(onSet = {
-            peerId?.let { pid ->
-                node.signal(pid, JSONObject().put("t", "call_sdp").put("cid", cid)
+    private fun setLocalAndSend(d: SessionDescription, callCid: String?) {
+        if (callCid == null || cid != callCid) return
+        pc?.setLocalDescription(Sdp(callCid, onSet = {
+            if (cid != callCid) return@Sdp
+            activePeerId?.let { pid ->
+                node.signal(pid, JSONObject().put("t", "call_sdp").put("cid", callCid)
                     .put("type", d.type.canonicalForm()).put("sdp", d.description))
             }
         }), d)
@@ -318,8 +331,9 @@ class CallManager(private val ctx: Context, private val store: Store, private va
         override fun onIceConnectionReceivingChange(b: Boolean) {}
         override fun onIceGatheringChange(s: PeerConnection.IceGatheringState?) {}
         override fun onIceCandidate(c: IceCandidate) {
-            val pid = peerId ?: return
-            node.signal(pid, JSONObject().put("t", "call_ice").put("cid", cid)
+            val pid = activePeerId ?: return
+            val callCid = cid ?: return
+            node.signal(pid, JSONObject().put("t", "call_ice").put("cid", callCid)
                 .put("mid", c.sdpMid).put("idx", c.sdpMLineIndex).put("sdp", c.sdp))
         }
         override fun onIceCandidatesRemoved(c: Array<out IceCandidate>?) {}
@@ -330,6 +344,7 @@ class CallManager(private val ctx: Context, private val store: Store, private va
         override fun onAddTrack(receiver: RtpReceiver?, streams: Array<out MediaStream>?) {
             val t = receiver?.track() as? VideoTrack ?: return
             main.post {
+                if (state == CallState.IDLE) return@post
                 remoteTrack = t
                 remoteVideo = true
                 remoteRenderer?.let { t.addSink(it) }
@@ -338,13 +353,14 @@ class CallManager(private val ctx: Context, private val store: Store, private va
     }
 
     private inner class Sdp(
+        val expectedCid: String?,
         val onCreate: (SessionDescription) -> Unit = {},
         val onSet: () -> Unit = {}
     ) : SdpObserver {
-        override fun onCreateSuccess(d: SessionDescription) = onCreate(d)
-        override fun onSetSuccess() = onSet()
-        override fun onCreateFailure(e: String?) { Log.w("Call", "sdp create: $e"); main.post { end("failed") } }
-        override fun onSetFailure(e: String?) { Log.w("Call", "sdp set: $e"); main.post { end("failed") } }
+        override fun onCreateSuccess(d: SessionDescription) { main.post { if (cid == expectedCid) onCreate(d) } }
+        override fun onSetSuccess() { main.post { if (cid == expectedCid) onSet() } }
+        override fun onCreateFailure(e: String?) { Log.w("Call", "sdp create: $e"); main.post { if (cid == expectedCid) end("failed") } }
+        override fun onSetFailure(e: String?) { Log.w("Call", "sdp set: $e"); main.post { if (cid == expectedCid) end("failed") } }
     }
 
     // ---------------------------------- Звук ----------------------------------
@@ -356,11 +372,13 @@ class CallManager(private val ctx: Context, private val store: Store, private va
     @Suppress("DEPRECATION")
     private fun applySpeaker(on: Boolean) {
         speaker = on
-        if (Build.VERSION.SDK_INT >= 31) {
-            if (on) am.availableCommunicationDevices.firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }
-                ?.let { am.setCommunicationDevice(it) }
-            else am.clearCommunicationDevice()
-        } else am.isSpeakerphoneOn = on
+        runCatching {
+            if (Build.VERSION.SDK_INT >= 31) {
+                if (on) am.availableCommunicationDevices.firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }
+                    ?.let { am.setCommunicationDevice(it) }
+                else am.clearCommunicationDevice()
+            } else am.isSpeakerphoneOn = on
+        }
     }
 
     @Suppress("DEPRECATION")
@@ -378,7 +396,7 @@ class CallManager(private val ctx: Context, private val store: Store, private va
                 proximity = pm.newWakeLock(PowerManager.PROXIMITY_SCREEN_OFF_WAKE_LOCK, "illusion:proximity").apply { acquire(4 * 3600_000L) }
             }
         } else if (!need) {
-            proximity?.let { if (it.isHeld) it.release() }
+            runCatching { proximity?.let { if (it.isHeld) it.release() } }
             proximity = null
         }
     }
@@ -398,7 +416,7 @@ class CallManager(private val ctx: Context, private val store: Store, private va
         if (state == CallState.IDLE) return
         val pid = peerId ?: return
         if (send) node.signal(pid, JSONObject().put("t", "call_end").put("cid", cid).put("reason", reason))
-        val dur = if (connectedAt > 0) (System.currentTimeMillis() - connectedAt) / 1000 else 0L
+        val dur = if (connectedAt > 0) ((System.currentTimeMillis() - connectedAt) / 1000).coerceAtLeast(0L) else 0L
         val missed = !outgoing && !accepted && reason != "declined"
         store.addMessage(ChatMessage(UUID.randomUUID().toString(), pid, outgoing, MsgKind.CALL,
             "${if (video) 1 else 0}|$dur|${if (missed) "missed" else ""}", null, startedAt, MsgStatus.DELIVERED))
@@ -419,6 +437,9 @@ class CallManager(private val ctx: Context, private val store: Store, private va
         capturer = null
         localRenderer?.let { r -> runCatching { videoTrack?.removeSink(r) } }
         remoteRenderer?.let { r -> runCatching { remoteTrack?.removeSink(r) } }
+        localRenderer = null; remoteRenderer = null
+        runCatching { videoTrack?.dispose() }
+        runCatching { audioTrack?.dispose() }
         runCatching { pc?.close() }
         runCatching { pc?.dispose() }
         pc = null
@@ -428,12 +449,12 @@ class CallManager(private val ctx: Context, private val store: Store, private va
         surfaceHelper = null; videoSource = null; audioSource = null
         videoTrack = null; audioTrack = null; remoteTrack = null
         pendingIce.clear(); remoteSet = false
-        audioStop()
-        proximity?.let { if (it.isHeld) it.release() }
+        runCatching { audioStop() }
+        runCatching { proximity?.let { if (it.isHeld) it.release() } }
         proximity = null
         IllusionService.callEnded(ctx)
         remoteVideo = false; connectedAt = 0L; muted = false; cameraOn = true
-        cid = null; peerId = null
+        cid = null; activePeerId = null; peerId = null
         state = CallState.IDLE
     }
 }

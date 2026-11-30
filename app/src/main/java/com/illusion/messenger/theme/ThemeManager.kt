@@ -8,6 +8,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import android.content.Context
+import android.graphics.BitmapFactory
+import android.os.Handler
+import android.os.Looper
+import android.util.LruCache
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
@@ -23,12 +27,12 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
-import android.graphics.BitmapFactory
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.security.MessageDigest
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 
 /** Варианты анимации заголовка «Иллюзия» в режиме ожидания на главном экране. */
 enum class TitleIdleAnim(val key: String) {
@@ -115,9 +119,9 @@ class ThemeManager(context: Context) {
         private set
     fun wallpaperFile(): File? = wallpaper?.let { File(dir, it) }
     fun setWallpaper(bytes: ByteArray) {
-        wallpaper?.let { File(dir, it).delete() }
         val n = "wallpaper_${System.currentTimeMillis()}.jpg"
-        File(dir, n).writeBytes(bytes)
+        runCatching { File(dir, n).writeBytes(bytes) }.onFailure { return }
+        wallpaper?.let { File(dir, it).delete() }
         wallpaper = n
         prefs.edit().putString("wallpaper", n).apply()
     }
@@ -168,9 +172,9 @@ class ThemeManager(context: Context) {
     fun setChatTheme(chatId: String, themeId: String?) = updateLook(chatId) { it.copy(themeId = themeId) }
 
     fun setChatWallpaper(chatId: String, bytes: ByteArray) {
-        look(chatId).wallpaper?.let { File(dir, it).delete() }
         val n = "chatwp_${chatId.hashCode().toUInt()}_${System.currentTimeMillis()}.jpg"
-        File(dir, n).writeBytes(bytes)
+        runCatching { File(dir, n).writeBytes(bytes) }.onFailure { return }
+        look(chatId).wallpaper?.let { File(dir, it).delete() }
         updateLook(chatId) { it.copy(wallpaper = n, noWallpaper = false) }
     }
 
@@ -200,14 +204,51 @@ class ThemeManager(context: Context) {
         runCatching {
             val o = JSONObject(prefs.getString("chat_looks", null) ?: return)
             o.keys().forEach { id ->
-                val j = o.getJSONObject(id)
-                chatLooks[id] = ChatLook(
-                    themeId = j.optString("theme").ifEmpty { null },
-                    wallpaper = j.optString("wp").ifEmpty { null }?.takeIf { File(dir, it).exists() },
-                    dim = j.optDouble("dim", 0.15).toFloat(),
-                    noWallpaper = j.optBoolean("none", false)
-                )
+                runCatching {
+                    val j = o.getJSONObject(id)
+                    chatLooks[id] = ChatLook(
+                        themeId = j.optString("theme").ifEmpty { null },
+                        wallpaper = j.optString("wp").ifEmpty { null }?.takeIf { File(dir, it).exists() },
+                        dim = j.optDouble("dim", 0.15).toFloat(),
+                        noWallpaper = j.optBoolean("none", false)
+                    )
+                }
             }
+        }
+    }
+
+    private val main = Handler(Looper.getMainLooper())
+    private val ioLock = Any()
+
+    private fun ui(block: () -> Unit) {
+        if (Looper.myLooper() == Looper.getMainLooper()) block() else main.post(block)
+    }
+
+    private fun decodeBitmap(f: File, maxDim: Int): ImageBitmap? {
+        if (!f.exists() || f.length() <= 0L) return null
+        return try {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(f.absolutePath, bounds)
+            val w = bounds.outWidth
+            val h = bounds.outHeight
+            if (w <= 0 || h <= 0) return null
+            var sample = 1
+            while (w / sample > maxDim || h / sample > maxDim) sample *= 2
+            val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+            BitmapFactory.decodeFile(f.absolutePath, opts)?.asImageBitmap()
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    private fun hasValidImageBounds(bytes: ByteArray): Boolean {
+        if (bytes.isEmpty()) return false
+        return try {
+            val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+            opts.outWidth in 1..8192 && opts.outHeight in 1..8192
+        } catch (_: Throwable) {
+            false
         }
     }
 
@@ -220,7 +261,8 @@ class ThemeManager(context: Context) {
     val badges = mutableStateMapOf<String, NameBadge>()
     /** Растёт при каждом изменении значка данного id — как Avatars.version, заставляет картинку перечитаться без remember(). */
     val badgeVersion = mutableStateMapOf<String, Int>()
-    private val badgeImageCache = java.util.concurrent.ConcurrentHashMap<String, ImageBitmap>()
+    private val badgeImageCache = LruCache<String, ImageBitmap>(32)
+    private val badgeSnap = ConcurrentHashMap<String, NameBadge>()
 
     private fun safeId(id: String) = id.replace(Regex("[^A-Za-z0-9_-]"), "_").take(60)
     private fun bumpBadge(id: String) { badgeVersion[id] = (badgeVersion[id] ?: 0) + 1 }
@@ -233,43 +275,62 @@ class ThemeManager(context: Context) {
         if (local == null) return peerBadgeImage(id)
         val v = badgeVersion[id] ?: 0
         val key = "$id:$v"
-        badgeImageCache[key]?.let { return it }
+        badgeImageCache.get(key)?.let { return it }
         val name = local.image ?: return null
-        val f = File(badgeDir, name)
-        if (!f.exists()) return null
-        val bmp = BitmapFactory.decodeFile(f.absolutePath) ?: return null
-        return bmp.asImageBitmap().also { img ->
-            badgeImageCache.keys.filter { it.startsWith("$id:") }.forEach { badgeImageCache.remove(it) }
-            badgeImageCache[key] = img
-        }
+        val img = decodeBitmap(File(badgeDir, name), 256) ?: return null
+        badgeImageCache.put(key, img)
+        return img
     }
 
     fun setBadgeEmoji(id: String, emoji: String) {
-        badges[id]?.image?.let { File(badgeDir, it).delete() }
-        badges[id] = NameBadge(emoji = emoji)
-        bumpBadge(id)
-        persistBadges()
+        val oldImg = synchronized(ioLock) {
+            val prev = badgeSnap[id]?.image
+            val b = NameBadge(emoji = emoji)
+            badgeSnap[id] = b
+            persistBadgesLocked()
+            prev
+        }
+        oldImg?.let { runCatching { File(badgeDir, it).delete() } }
+        ui {
+            badges[id] = NameBadge(emoji = emoji)
+            bumpBadge(id)
+        }
     }
 
     fun setBadgeImage(id: String, bytes: ByteArray) {
-        badges[id]?.image?.let { File(badgeDir, it).delete() }
+        if (!hasValidImageBounds(bytes)) return
         val n = "badge_${safeId(id)}_${System.currentTimeMillis()}.png"
-        File(badgeDir, n).writeBytes(bytes)
-        badges[id] = NameBadge(image = n)
-        bumpBadge(id)
-        persistBadges()
+        val outFile = File(badgeDir, n)
+        if (runCatching { outFile.writeBytes(bytes) }.isFailure) return
+        val oldImg = synchronized(ioLock) {
+            val prev = badgeSnap[id]?.image
+            badgeSnap[id] = NameBadge(image = n)
+            persistBadgesLocked()
+            prev
+        }
+        oldImg?.let { runCatching { File(badgeDir, it).delete() } }
+        ui {
+            badges[id] = NameBadge(image = n)
+            bumpBadge(id)
+        }
     }
 
     fun clearBadge(id: String) {
-        badges[id]?.image?.let { File(badgeDir, it).delete() }
-        badges.remove(id)
-        bumpBadge(id)
-        persistBadges()
+        val oldImg = synchronized(ioLock) {
+            val prev = badgeSnap.remove(id)?.image
+            persistBadgesLocked()
+            prev
+        }
+        oldImg?.let { runCatching { File(badgeDir, it).delete() } }
+        ui {
+            badges.remove(id)
+            bumpBadge(id)
+        }
     }
 
-    private fun persistBadges() {
+    private fun persistBadgesLocked() {
         val o = JSONObject()
-        badges.forEach { (id, b) -> o.put(id, JSONObject().put("emoji", b.emoji ?: "").put("image", b.image ?: "")) }
+        badgeSnap.forEach { (id, b) -> o.put(id, JSONObject().put("emoji", b.emoji ?: "").put("image", b.image ?: "")) }
         prefs.edit().putString("badges", o.toString()).apply()
     }
 
@@ -277,10 +338,16 @@ class ThemeManager(context: Context) {
         runCatching {
             val o = JSONObject(prefs.getString("badges", null) ?: return)
             o.keys().forEach { id ->
-                val j = o.getJSONObject(id)
-                val emoji = j.optString("emoji").ifEmpty { null }
-                val image = j.optString("image").ifEmpty { null }?.takeIf { File(badgeDir, it).exists() }
-                if (emoji != null || image != null) badges[id] = NameBadge(emoji, image)
+                runCatching {
+                    val j = o.getJSONObject(id)
+                    val emoji = j.optString("emoji").ifEmpty { null }
+                    val image = j.optString("image").ifEmpty { null }?.takeIf { File(badgeDir, it).exists() }
+                    if (emoji != null || image != null) {
+                        val b = NameBadge(emoji, image)
+                        badges[id] = b
+                        badgeSnap[id] = b
+                    }
+                }
             }
         }
     }
@@ -291,7 +358,8 @@ class ThemeManager(context: Context) {
     private val peerBadgeDir = File(dir, "peer_badges").apply { mkdirs() }
     val peerBadges = mutableStateMapOf<String, NameBadge>()
     val peerBadgeVersion = mutableStateMapOf<String, Int>()
-    private val peerBadgeImageCache = java.util.concurrent.ConcurrentHashMap<String, ImageBitmap>()
+    private val peerBadgeImageCache = LruCache<String, ImageBitmap>(32)
+    private val peerBadgeSnap = ConcurrentHashMap<String, NameBadge>()
     private fun bumpPeerBadge(id: String) { peerBadgeVersion[id] = (peerBadgeVersion[id] ?: 0) + 1 }
 
     private fun sha256Of(text: String?, bytes: ByteArray?): String {
@@ -304,16 +372,19 @@ class ThemeManager(context: Context) {
 
     /** Хэш собственного значка id — чтобы сообщить собеседникам, менялся он или нет. */
     fun badgeHash(id: String): String {
-        val b = badges[id]?.takeIf { !it.isEmpty } ?: return ""
-        return sha256Of(b.emoji, b.image?.let { File(badgeDir, it).takeIf { f -> f.exists() }?.readBytes() })
+        val b = badgeSnap[id]?.takeIf { !it.isEmpty } ?: return ""
+        val bytes = b.image?.let { runCatching { File(badgeDir, it).takeIf { f -> f.exists() }?.readBytes() }.getOrNull() }
+        return sha256Of(b.emoji, bytes)
     }
     /** Байты картинки своего значка id — для отправки собеседникам. */
     fun badgeImageBytes(id: String): ByteArray? =
-        badges[id]?.image?.let { File(badgeDir, it).takeIf { f -> f.exists() }?.readBytes() }
+        badgeSnap[id]?.image?.let { runCatching { File(badgeDir, it).takeIf { f -> f.exists() }?.readBytes() }.getOrNull() }
+    fun myBadgeSnapshot(id: String): NameBadge? = badgeSnap[id]
 
     private fun peerBadgeHash(id: String): String {
-        val b = peerBadges[id]?.takeIf { !it.isEmpty } ?: return ""
-        return sha256Of(b.emoji, b.image?.let { File(peerBadgeDir, it).takeIf { f -> f.exists() }?.readBytes() })
+        val b = peerBadgeSnap[id]?.takeIf { !it.isEmpty } ?: return ""
+        val bytes = b.image?.let { runCatching { File(peerBadgeDir, it).takeIf { f -> f.exists() }?.readBytes() }.getOrNull() }
+        return sha256Of(b.emoji, bytes)
     }
     /** true — хэш, полученный от собеседника, отличается от уже сохранённого, пора запросить данные. */
     fun peerBadgeNeedsUpdate(id: String, remoteHash: String): Boolean = remoteHash != peerBadgeHash(id)
@@ -327,33 +398,45 @@ class ThemeManager(context: Context) {
     private fun peerBadgeImage(id: String): ImageBitmap? {
         val v = peerBadgeVersion[id] ?: 0
         val key = "$id:$v"
-        peerBadgeImageCache[key]?.let { return it }
+        peerBadgeImageCache.get(key)?.let { return it }
         val name = peerBadges[id]?.image ?: return null
-        val f = File(peerBadgeDir, name)
-        if (!f.exists()) return null
-        val bmp = BitmapFactory.decodeFile(f.absolutePath) ?: return null
-        return bmp.asImageBitmap().also { img ->
-            peerBadgeImageCache.keys.filter { it.startsWith("$id:") }.forEach { peerBadgeImageCache.remove(it) }
-            peerBadgeImageCache[key] = img
-        }
+        val img = decodeBitmap(File(peerBadgeDir, name), 256) ?: return null
+        peerBadgeImageCache.put(key, img)
+        return img
     }
 
     /** Применить значок, полученный по сети от собеседника id. null/null — собеседник его убрал. */
     fun receivePeerBadge(id: String, emoji: String?, imageBytes: ByteArray?) {
-        peerBadges[id]?.image?.let { File(peerBadgeDir, it).delete() }
-        if (emoji == null && imageBytes == null) peerBadges.remove(id)
-        else if (imageBytes != null) {
-            val n = "pbadge_${safeId(id)}_${System.currentTimeMillis()}.png"
-            File(peerBadgeDir, n).writeBytes(imageBytes)
-            peerBadges[id] = NameBadge(image = n)
-        } else peerBadges[id] = NameBadge(emoji = emoji)
-        bumpPeerBadge(id)
-        persistPeerBadges()
+        if (id.isBlank()) return
+        val safeEmoji = emoji?.take(16)?.ifEmpty { null }
+        val next: NameBadge? = when {
+            safeEmoji == null && imageBytes == null -> null
+            imageBytes != null -> {
+                if (imageBytes.size > 2_000_000 || !hasValidImageBounds(imageBytes)) return
+                val n = "pbadge_${safeId(id)}_${System.currentTimeMillis()}.png"
+                if (runCatching { File(peerBadgeDir, n).writeBytes(imageBytes) }.isFailure) return
+                NameBadge(image = n)
+            }
+            else -> NameBadge(emoji = safeEmoji)
+        }
+        val oldImg = synchronized(ioLock) {
+            val prev = peerBadgeSnap[id]?.image
+            if (next == null) peerBadgeSnap.remove(id) else peerBadgeSnap[id] = next
+            persistPeerBadgesLocked()
+            prev
+        }
+        if (oldImg != null && oldImg != next?.image) {
+            runCatching { File(peerBadgeDir, oldImg).delete() }
+        }
+        ui {
+            if (next == null) peerBadges.remove(id) else peerBadges[id] = next
+            bumpPeerBadge(id)
+        }
     }
 
-    private fun persistPeerBadges() {
+    private fun persistPeerBadgesLocked() {
         val o = JSONObject()
-        peerBadges.forEach { (id, b) -> o.put(id, JSONObject().put("emoji", b.emoji ?: "").put("image", b.image ?: "")) }
+        peerBadgeSnap.forEach { (id, b) -> o.put(id, JSONObject().put("emoji", b.emoji ?: "").put("image", b.image ?: "")) }
         prefs.edit().putString("peer_badges", o.toString()).apply()
     }
 
@@ -361,10 +444,16 @@ class ThemeManager(context: Context) {
         runCatching {
             val o = JSONObject(prefs.getString("peer_badges", null) ?: return)
             o.keys().forEach { id ->
-                val j = o.getJSONObject(id)
-                val emoji = j.optString("emoji").ifEmpty { null }
-                val image = j.optString("image").ifEmpty { null }?.takeIf { File(peerBadgeDir, it).exists() }
-                if (emoji != null || image != null) peerBadges[id] = NameBadge(emoji, image)
+                runCatching {
+                    val j = o.getJSONObject(id)
+                    val emoji = j.optString("emoji").ifEmpty { null }
+                    val image = j.optString("image").ifEmpty { null }?.takeIf { File(peerBadgeDir, it).exists() }
+                    if (emoji != null || image != null) {
+                        val b = NameBadge(emoji, image)
+                        peerBadges[id] = b
+                        peerBadgeSnap[id] = b
+                    }
+                }
             }
         }
     }
@@ -378,7 +467,8 @@ class ThemeManager(context: Context) {
     val profileBgs = mutableStateMapOf<String, ProfileBg>()
     /** Растёт при каждом изменении фона данного id — как Avatars.version, заставляет картинку перечитаться без remember(). */
     val profileBgVersion = mutableStateMapOf<String, Int>()
-    private val profileBgImageCache = java.util.concurrent.ConcurrentHashMap<String, ImageBitmap>()
+    private val profileBgImageCache = LruCache<String, ImageBitmap>(16)
+    private val profileBgSnap = ConcurrentHashMap<String, ProfileBg>()
 
     private fun bumpProfileBg(id: String) { profileBgVersion[id] = (profileBgVersion[id] ?: 0) + 1 }
 
@@ -395,58 +485,83 @@ class ThemeManager(context: Context) {
         if (local == null) return peerProfileBgImage(id)
         val v = profileBgVersion[id] ?: 0
         val key = "$id:$v"
-        profileBgImageCache[key]?.let { return it }
+        profileBgImageCache.get(key)?.let { return it }
         val name = local.image ?: return null
-        val f = File(bgDir, name)
-        if (!f.exists()) return null
-        val bmp = BitmapFactory.decodeFile(f.absolutePath) ?: return null
-        return bmp.asImageBitmap().also { img ->
-            profileBgImageCache.keys.filter { it.startsWith("$id:") }.forEach { profileBgImageCache.remove(it) }
-            profileBgImageCache[key] = img
-        }
+        val img = decodeBitmap(File(bgDir, name), 1080) ?: return null
+        profileBgImageCache.put(key, img)
+        return img
     }
 
-    private fun clearProfileBgFiles(id: String) {
-        val cur = profileBgs[id] ?: return
-        cur.image?.let { File(bgDir, it).delete() }
-        cur.video?.let { File(bgDir, it).delete() }
+    private fun deleteBgFiles(dirFile: File, bg: ProfileBg?) {
+        if (bg == null) return
+        bg.image?.let { runCatching { File(dirFile, it).delete() } }
+        bg.video?.let { runCatching { File(dirFile, it).delete() } }
     }
 
     fun setProfileBgIcon(id: String, icon: String) {
-        clearProfileBgFiles(id)
-        profileBgs[id] = ProfileBg(mode = "icons", icon = icon)
-        bumpProfileBg(id)
-        persistProfileBgs()
+        val next = ProfileBg(mode = "icons", icon = icon)
+        val prev = synchronized(ioLock) {
+            val old = profileBgSnap.put(id, next)
+            persistProfileBgsLocked()
+            old
+        }
+        deleteBgFiles(bgDir, prev)
+        ui {
+            profileBgs[id] = next
+            bumpProfileBg(id)
+        }
     }
 
     fun setProfileBgImage(id: String, bytes: ByteArray) {
-        clearProfileBgFiles(id)
+        if (!hasValidImageBounds(bytes)) return
         val n = "pbgimg_${safeId(id)}_${System.currentTimeMillis()}.jpg"
-        File(bgDir, n).writeBytes(bytes)
-        profileBgs[id] = ProfileBg(mode = "image", image = n)
-        bumpProfileBg(id)
-        persistProfileBgs()
+        if (runCatching { File(bgDir, n).writeBytes(bytes) }.isFailure) return
+        val next = ProfileBg(mode = "image", image = n)
+        val prev = synchronized(ioLock) {
+            val old = profileBgSnap.put(id, next)
+            persistProfileBgsLocked()
+            old
+        }
+        deleteBgFiles(bgDir, prev)
+        ui {
+            profileBgs[id] = next
+            bumpProfileBg(id)
+        }
     }
 
     fun setProfileBgVideo(id: String, bytes: ByteArray) {
-        clearProfileBgFiles(id)
+        if (bytes.isEmpty()) return
         val n = "pbgvid_${safeId(id)}_${System.currentTimeMillis()}.mp4"
-        File(bgDir, n).writeBytes(bytes)
-        profileBgs[id] = ProfileBg(mode = "video", video = n)
-        bumpProfileBg(id)
-        persistProfileBgs()
+        if (runCatching { File(bgDir, n).writeBytes(bytes) }.isFailure) return
+        val next = ProfileBg(mode = "video", video = n)
+        val prev = synchronized(ioLock) {
+            val old = profileBgSnap.put(id, next)
+            persistProfileBgsLocked()
+            old
+        }
+        deleteBgFiles(bgDir, prev)
+        ui {
+            profileBgs[id] = next
+            bumpProfileBg(id)
+        }
     }
 
     fun clearProfileBg(id: String) {
-        clearProfileBgFiles(id)
-        profileBgs.remove(id)
-        bumpProfileBg(id)
-        persistProfileBgs()
+        val prev = synchronized(ioLock) {
+            val old = profileBgSnap.remove(id)
+            persistProfileBgsLocked()
+            old
+        }
+        deleteBgFiles(bgDir, prev)
+        ui {
+            profileBgs.remove(id)
+            bumpProfileBg(id)
+        }
     }
 
-    private fun persistProfileBgs() {
+    private fun persistProfileBgsLocked() {
         val o = JSONObject()
-        profileBgs.forEach { (id, b) ->
+        profileBgSnap.forEach { (id, b) ->
             o.put(id, JSONObject().put("mode", b.mode).put("icon", b.icon ?: "").put("image", b.image ?: "").put("video", b.video ?: ""))
         }
         prefs.edit().putString("profile_bgs", o.toString()).apply()
@@ -456,12 +571,18 @@ class ThemeManager(context: Context) {
         runCatching {
             val o = JSONObject(prefs.getString("profile_bgs", null) ?: return)
             o.keys().forEach { id ->
-                val j = o.getJSONObject(id)
-                val mode = j.optString("mode", "default")
-                val icon = j.optString("icon").ifEmpty { null }
-                val image = j.optString("image").ifEmpty { null }?.takeIf { File(bgDir, it).exists() }
-                val video = j.optString("video").ifEmpty { null }?.takeIf { File(bgDir, it).exists() }
-                if (mode != "default") profileBgs[id] = ProfileBg(mode, icon, image, video)
+                runCatching {
+                    val j = o.getJSONObject(id)
+                    val mode = j.optString("mode", "default")
+                    val icon = j.optString("icon").ifEmpty { null }
+                    val image = j.optString("image").ifEmpty { null }?.takeIf { File(bgDir, it).exists() }
+                    val video = j.optString("video").ifEmpty { null }?.takeIf { File(bgDir, it).exists() }
+                    if (mode in setOf("icons", "image", "video")) {
+                        val b = ProfileBg(mode, icon, image, video)
+                        profileBgs[id] = b
+                        profileBgSnap[id] = b
+                    }
+                }
             }
         }
     }
@@ -470,30 +591,36 @@ class ThemeManager(context: Context) {
     private val peerBgDir = File(dir, "peer_profile_bg").apply { mkdirs() }
     val peerProfileBgs = mutableStateMapOf<String, ProfileBg>()
     val peerProfileBgVersion = mutableStateMapOf<String, Int>()
-    private val peerProfileBgImageCache = java.util.concurrent.ConcurrentHashMap<String, ImageBitmap>()
+    private val peerProfileBgImageCache = LruCache<String, ImageBitmap>(16)
+    private val peerProfileBgSnap = ConcurrentHashMap<String, ProfileBg>()
     private fun bumpPeerProfileBg(id: String) { peerProfileBgVersion[id] = (peerProfileBgVersion[id] ?: 0) + 1 }
 
     /** Хэш собственного фона профиля id — чтобы сообщить собеседникам, менялся он или нет. */
     fun profileBgHash(id: String): String {
-        val b = profileBgs[id]?.takeIf { !it.isDefault } ?: return ""
+        val b = profileBgSnap[id]?.takeIf { !it.isDefault } ?: return ""
         val bytes = when (b.mode) {
-            "image" -> b.image?.let { File(bgDir, it).takeIf { f -> f.exists() }?.readBytes() }
-            "video" -> b.video?.let { File(bgDir, it).takeIf { f -> f.exists() }?.readBytes() }
+            "image" -> b.image?.let { runCatching { File(bgDir, it).takeIf { f -> f.exists() }?.readBytes() }.getOrNull() }
+            "video" -> b.video?.let { runCatching { File(bgDir, it).takeIf { f -> f.exists() }?.readBytes() }.getOrNull() }
             else -> null
         }
         return sha256Of(b.mode + ":" + (b.icon ?: ""), bytes)
     }
     /** Байты картинки/видео своего фона профиля id — для отправки собеседникам. */
+    fun myProfileBgSnapshot(id: String): ProfileBg? = profileBgSnap[id]
     fun profileBgImageBytes(id: String): ByteArray? =
-        profileBgs[id]?.takeIf { it.mode == "image" }?.image?.let { File(bgDir, it).takeIf { f -> f.exists() }?.readBytes() }
+        profileBgSnap[id]?.takeIf { it.mode == "image" }?.image?.let {
+            runCatching { File(bgDir, it).takeIf { f -> f.exists() }?.readBytes() }.getOrNull()
+        }
     fun profileBgVideoBytes(id: String): ByteArray? =
-        profileBgs[id]?.takeIf { it.mode == "video" }?.video?.let { File(bgDir, it).takeIf { f -> f.exists() }?.readBytes() }
+        profileBgSnap[id]?.takeIf { it.mode == "video" }?.video?.let {
+            runCatching { File(bgDir, it).takeIf { f -> f.exists() }?.readBytes() }.getOrNull()
+        }
 
     private fun peerProfileBgHash(id: String): String {
-        val b = peerProfileBgs[id]?.takeIf { !it.isDefault } ?: return ""
+        val b = peerProfileBgSnap[id]?.takeIf { !it.isDefault } ?: return ""
         val bytes = when (b.mode) {
-            "image" -> b.image?.let { File(peerBgDir, it).takeIf { f -> f.exists() }?.readBytes() }
-            "video" -> b.video?.let { File(peerBgDir, it).takeIf { f -> f.exists() }?.readBytes() }
+            "image" -> b.image?.let { runCatching { File(peerBgDir, it).takeIf { f -> f.exists() }?.readBytes() }.getOrNull() }
+            "video" -> b.video?.let { runCatching { File(peerBgDir, it).takeIf { f -> f.exists() }?.readBytes() }.getOrNull() }
             else -> null
         }
         return sha256Of(b.mode + ":" + (b.icon ?: ""), bytes)
@@ -511,35 +638,48 @@ class ThemeManager(context: Context) {
     private fun peerProfileBgImage(id: String): ImageBitmap? {
         val v = peerProfileBgVersion[id] ?: 0
         val key = "$id:$v"
-        peerProfileBgImageCache[key]?.let { return it }
+        peerProfileBgImageCache.get(key)?.let { return it }
         val name = peerProfileBgs[id]?.image ?: return null
-        val f = File(peerBgDir, name)
-        if (!f.exists()) return null
-        val bmp = BitmapFactory.decodeFile(f.absolutePath) ?: return null
-        return bmp.asImageBitmap().also { img ->
-            peerProfileBgImageCache.keys.filter { it.startsWith("$id:") }.forEach { peerProfileBgImageCache.remove(it) }
-            peerProfileBgImageCache[key] = img
-        }
+        val img = decodeBitmap(File(peerBgDir, name), 1080) ?: return null
+        peerProfileBgImageCache.put(key, img)
+        return img
     }
 
     /** Применить фон профиля, полученный по сети от собеседника id. mode="default" — собеседник его убрал. */
     fun receivePeerProfileBg(id: String, mode: String, icon: String?, imageBytes: ByteArray?, videoBytes: ByteArray?) {
-        val cur = peerProfileBgs[id]
-        cur?.image?.let { File(peerBgDir, it).delete() }
-        cur?.video?.let { File(peerBgDir, it).delete() }
-        if (mode == "default") peerProfileBgs.remove(id)
-        else {
-            val imgName = imageBytes?.let { b -> "ppbgimg_${safeId(id)}_${System.currentTimeMillis()}.jpg".also { File(peerBgDir, it).writeBytes(b) } }
-            val vidName = videoBytes?.let { b -> "ppbgvid_${safeId(id)}_${System.currentTimeMillis()}.mp4".also { File(peerBgDir, it).writeBytes(b) } }
-            peerProfileBgs[id] = ProfileBg(mode = mode, icon = icon, image = imgName, video = vidName)
+        if (id.isBlank()) return
+        val next: ProfileBg? = when (mode) {
+            "default" -> null
+            "icons" -> ProfileBg(mode = "icons", icon = icon?.take(16)?.ifEmpty { null } ?: "✨")
+            "image" -> {
+                if (imageBytes == null || imageBytes.size > 6_000_000 || !hasValidImageBounds(imageBytes)) return
+                val n = "ppbgimg_${safeId(id)}_${System.currentTimeMillis()}.jpg"
+                if (runCatching { File(peerBgDir, n).writeBytes(imageBytes) }.isFailure) return
+                ProfileBg(mode = "image", image = n)
+            }
+            "video" -> {
+                if (videoBytes == null || videoBytes.isEmpty() || videoBytes.size > 20_000_000) return
+                val n = "ppbgvid_${safeId(id)}_${System.currentTimeMillis()}.mp4"
+                if (runCatching { File(peerBgDir, n).writeBytes(videoBytes) }.isFailure) return
+                ProfileBg(mode = "video", video = n)
+            }
+            else -> return
         }
-        bumpPeerProfileBg(id)
-        persistPeerProfileBgs()
+        val prev = synchronized(ioLock) {
+            val old = if (next == null) peerProfileBgSnap.remove(id) else peerProfileBgSnap.put(id, next)
+            persistPeerProfileBgsLocked()
+            old
+        }
+        deleteBgFiles(peerBgDir, prev)
+        ui {
+            if (next == null) peerProfileBgs.remove(id) else peerProfileBgs[id] = next
+            bumpPeerProfileBg(id)
+        }
     }
 
-    private fun persistPeerProfileBgs() {
+    private fun persistPeerProfileBgsLocked() {
         val o = JSONObject()
-        peerProfileBgs.forEach { (id, b) ->
+        peerProfileBgSnap.forEach { (id, b) ->
             o.put(id, JSONObject().put("mode", b.mode).put("icon", b.icon ?: "").put("image", b.image ?: "").put("video", b.video ?: ""))
         }
         prefs.edit().putString("peer_profile_bgs", o.toString()).apply()
@@ -549,12 +689,18 @@ class ThemeManager(context: Context) {
         runCatching {
             val o = JSONObject(prefs.getString("peer_profile_bgs", null) ?: return)
             o.keys().forEach { id ->
-                val j = o.getJSONObject(id)
-                val mode = j.optString("mode", "default")
-                val icon = j.optString("icon").ifEmpty { null }
-                val image = j.optString("image").ifEmpty { null }?.takeIf { File(peerBgDir, it).exists() }
-                val video = j.optString("video").ifEmpty { null }?.takeIf { File(peerBgDir, it).exists() }
-                if (mode != "default") peerProfileBgs[id] = ProfileBg(mode, icon, image, video)
+                runCatching {
+                    val j = o.getJSONObject(id)
+                    val mode = j.optString("mode", "default")
+                    val icon = j.optString("icon").ifEmpty { null }
+                    val image = j.optString("image").ifEmpty { null }?.takeIf { File(peerBgDir, it).exists() }
+                    val video = j.optString("video").ifEmpty { null }?.takeIf { File(peerBgDir, it).exists() }
+                    if (mode in setOf("icons", "image", "video")) {
+                        val b = ProfileBg(mode, icon, image, video)
+                        peerProfileBgs[id] = b
+                        peerProfileBgSnap[id] = b
+                    }
+                }
             }
         }
     }
@@ -637,14 +783,23 @@ class ThemeManager(context: Context) {
     private fun persist() {
         val a = JSONArray()
         themes.filter { !it.builtIn }.forEach { a.put(it.toJson()) }
-        runCatching { file.writeText(a.toString()) }
+        runCatching {
+            val tmp = File(file.parentFile, file.name + ".tmp")
+            tmp.writeText(a.toString())
+            if (!tmp.renameTo(file)) file.writeText(a.toString())
+        }
     }
 
     private fun load() {
         if (!file.exists()) return
         runCatching {
             val a = JSONArray(file.readText())
-            for (i in 0 until a.length()) themes.add(IllusionTheme.fromJson(a.getJSONObject(i)))
+            for (i in 0 until a.length()) {
+                runCatching {
+                    val t = IllusionTheme.fromJson(a.getJSONObject(i))
+                    if (themes.none { it.id == t.id }) themes.add(t)
+                }
+            }
         }
     }
 }

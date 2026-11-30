@@ -64,26 +64,38 @@ class IllusionService : Service() {
             }
         }
         val n = Notifier.serviceNotification(this)
-        if (Build.VERSION.SDK_INT >= 30 && inCall) {
-            // Во время звонка служба получает права на микрофон/камеру — звонок не прервётся при сворачивании
-            var type = ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
-            if (callVideo) type = type or ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA
-            try { startForeground(Notifier.SERVICE_ID, n, type) }
-            catch (e: Exception) { startForeground(Notifier.SERVICE_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC) }
-        } else if (Build.VERSION.SDK_INT >= 29) startForeground(Notifier.SERVICE_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
-        else startForeground(Notifier.SERVICE_ID, n)
-        if (wifiLock == null) {
-            @Suppress("DEPRECATION")
-            wifiLock = (applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager)
-                .createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "illusion:bg")
-                .apply { setReferenceCounted(false); acquire() }
+        val startedFg = runCatching {
+            if (Build.VERSION.SDK_INT >= 30 && inCall) {
+                // Во время звонка служба получает права на микрофон/камеру — звонок не прервётся при сворачивании
+                var type = ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+                if (callVideo) type = type or ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA
+                try { startForeground(Notifier.SERVICE_ID, n, type) }
+                catch (_: Exception) { startForeground(Notifier.SERVICE_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC) }
+            } else if (Build.VERSION.SDK_INT >= 29) {
+                startForeground(Notifier.SERVICE_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+            } else {
+                startForeground(Notifier.SERVICE_ID, n)
+            }
+        }.isSuccess
+        if (!startedFg) {
+            stopSelf()
+            return START_NOT_STICKY
         }
-        return START_STICKY
+        if (wifiLock == null) {
+            runCatching {
+                @Suppress("DEPRECATION")
+                wifiLock = (applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager)
+                    ?.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "illusion:bg")
+                    ?.apply { setReferenceCounted(false); acquire() }
+            }
+        }
+        return START_NOT_STICKY
     }
 
     override fun onDestroy() {
         svcScope.cancel()
-        runCatching { wifiLock?.release() }
+        runCatching { wifiLock?.let { if (it.isHeld) it.release() } }
+        wifiLock = null
         Notifier.cancelService(this)
         super.onDestroy()
     }

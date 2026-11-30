@@ -1,6 +1,7 @@
 package com.illusion.messenger.ui
 
 import android.content.ActivityNotFoundException
+import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.graphics.ImageDecoder
@@ -9,6 +10,7 @@ import android.graphics.SurfaceTexture
 import android.graphics.drawable.AnimatedImageDrawable
 import android.media.MediaPlayer
 import android.os.Build
+import android.view.Surface
 import android.view.TextureView
 import android.webkit.MimeTypeMap
 import android.widget.ImageView
@@ -28,6 +30,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -46,6 +49,7 @@ import androidx.compose.material3.Icon
 import androidx.core.content.FileProvider
 import com.illusion.messenger.media.Images
 import com.illusion.messenger.theme.LocalAppTheme
+import kotlinx.coroutines.delay
 import java.io.File
 
 /** Статичное (JPEG/PNG) или анимированное (GIF / animated WebP, Android 9+) изображение —
@@ -86,6 +90,136 @@ private fun centerCropMedia(v: TextureView, vw: Int, vh: Int) {
     v.setTransform(Matrix().apply { setScale(vw * scale / viewW, vh * scale / viewH, viewW / 2f, viewH / 2f) })
 }
 
+class VideoPlaybackController {
+    internal var seekFn: ((Int) -> Unit)? = null
+    fun seekTo(ms: Int) { seekFn?.invoke(ms) }
+}
+
+private class SafeVideoHolder {
+    val player = MediaPlayer()
+    var prepared = false
+    var released = false
+    var surface: Surface? = null
+    var videoW = 0
+    var videoH = 0
+}
+
+/**
+ * Единая жизненно-безопасная обёртка над TextureView + MediaPlayer:
+ * корректно освобождает Surface, не вызывает start/pause/playbackParams в состоянии Idle/Released
+ * и использует async prepareAsync(), чтобы не блокировать UI-поток.
+ */
+@Composable
+fun SafeVideoSurface(
+    file: File,
+    modifier: Modifier = Modifier,
+    looping: Boolean = false,
+    muted: Boolean = false,
+    playing: Boolean = true,
+    speed: Float = 1f,
+    controller: VideoPlaybackController? = null,
+    onPrepared: (durationMs: Long) -> Unit = {},
+    onProgress: (posMs: Long, durationMs: Long) -> Unit = { _, _ -> },
+    onCompletion: () -> Unit = {},
+    onError: () -> Unit = {}
+) {
+    val holder = remember(file.absolutePath) { SafeVideoHolder() }
+    DisposableEffect(holder, controller) {
+        if (controller != null) {
+            controller.seekFn = { ms ->
+                if (!holder.released && holder.prepared) {
+                    runCatching { holder.player.seekTo(ms.coerceAtLeast(0)) }
+                }
+            }
+        }
+        onDispose {
+            if (controller != null) controller.seekFn = null
+            holder.released = true
+            holder.prepared = false
+            runCatching { holder.player.setSurface(null) }
+            runCatching { holder.player.release() }
+            runCatching { holder.surface?.release() }
+            holder.surface = null
+        }
+    }
+    LaunchedEffect(holder, speed) {
+        if (!holder.released && holder.prepared) {
+            runCatching { holder.player.playbackParams = holder.player.playbackParams.setSpeed(speed) }
+        }
+    }
+    LaunchedEffect(holder, playing) {
+        if (!holder.released && holder.prepared) {
+            runCatching {
+                if (playing && !holder.player.isPlaying) holder.player.start()
+                else if (!playing && holder.player.isPlaying) holder.player.pause()
+            }
+        }
+    }
+    LaunchedEffect(holder) {
+        while (true) {
+            if (!holder.released && holder.prepared) {
+                val pos = runCatching { holder.player.currentPosition.toLong() }.getOrDefault(0L)
+                val dur = runCatching { holder.player.duration.toLong() }.getOrDefault(0L)
+                if (dur > 0L) onProgress(pos, dur)
+            }
+            delay(200)
+        }
+    }
+    androidx.compose.runtime.key(file.absolutePath) {
+    AndroidView(modifier = modifier, factory = { c ->
+        TextureView(c).apply {
+            val view = this
+            surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+                override fun onSurfaceTextureAvailable(st: SurfaceTexture, w: Int, h: Int) {
+                    if (holder.released || !file.exists()) { onError(); return }
+                    try {
+                        holder.prepared = false
+                        runCatching { holder.player.reset() }
+                        val surf = Surface(st)
+                        holder.surface?.let { old -> runCatching { old.release() } }
+                        holder.surface = surf
+                        holder.player.setDataSource(file.absolutePath)
+                        holder.player.setSurface(surf)
+                        holder.player.isLooping = looping
+                        if (muted) holder.player.setVolume(0f, 0f)
+                        holder.player.setOnVideoSizeChangedListener { _, vw, vh ->
+                            holder.videoW = vw
+                            holder.videoH = vh
+                            centerCropMedia(view, vw, vh)
+                        }
+                        holder.player.setOnPreparedListener { mp ->
+                            if (holder.released) return@setOnPreparedListener
+                            holder.prepared = true
+                            val dur = runCatching { mp.duration.toLong() }.getOrDefault(0L)
+                            if (speed != 1f) runCatching { mp.playbackParams = mp.playbackParams.setSpeed(speed) }
+                            if (playing) runCatching { mp.start() }
+                            onPrepared(dur)
+                        }
+                        holder.player.setOnCompletionListener { if (!holder.released) onCompletion() }
+                        holder.player.setOnErrorListener { _, _, _ -> holder.prepared = false; onError(); true }
+                        holder.player.prepareAsync()
+                    } catch (_: Throwable) {
+                        holder.prepared = false
+                        onError()
+                    }
+                }
+                override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) {
+                    if (holder.videoW > 0 && holder.videoH > 0) centerCropMedia(view, holder.videoW, holder.videoH)
+                }
+                override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
+                    holder.prepared = false
+                    runCatching { holder.player.setSurface(null) }
+                    runCatching { holder.surface?.release() }
+                    holder.surface = null
+                    return true
+                }
+                override fun onSurfaceTextureUpdated(st: SurfaceTexture) {}
+            }
+        }
+    })
+    }
+}
+
 /** Тихий зацикленный автопроигрыватель видео для миниатюр-предпросмотров (в чате, в «Хламе»,
  *  в диалоге отправки файла) — видео «двигается» уже в самом предпросмотре, без отдельного
  *  открытия на весь экран. Если проигрывание не удалось — показывается статичный кадр. */
@@ -97,30 +231,14 @@ fun InlineVideoPreview(file: File, modifier: Modifier = Modifier) {
         Box(modifier) { thumb?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) } }
         return
     }
-    val player = remember(file.absolutePath) { MediaPlayer() }
-    DisposableEffect(player) { onDispose { runCatching { player.release() } } }
-    AndroidView(modifier = modifier, factory = { c ->
-        TextureView(c).apply {
-            val view = this
-            surfaceTextureListener = object : TextureView.SurfaceTextureListener {
-                override fun onSurfaceTextureAvailable(st: SurfaceTexture, w: Int, h: Int) {
-                    try {
-                        player.setDataSource(file.absolutePath)
-                        player.setSurface(android.view.Surface(st))
-                        player.isLooping = true
-                        player.setVolume(0f, 0f)
-                        player.setOnVideoSizeChangedListener { _, vw, vh -> centerCropMedia(view, vw, vh) }
-                        player.setOnPreparedListener { runCatching { it.start() } }
-                        player.setOnErrorListener { _, _, _ -> failed = true; true }
-                        player.prepareAsync()
-                    } catch (e: Exception) { failed = true }
-                }
-                override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) {}
-                override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean = true
-                override fun onSurfaceTextureUpdated(st: SurfaceTexture) {}
-            }
-        }
-    })
+    SafeVideoSurface(
+        file = file,
+        modifier = modifier,
+        looping = true,
+        muted = true,
+        playing = true,
+        onError = { failed = true }
+    )
 }
 
 /** Полноэкранный просмотр фото. Если secure = true (например, исчезающее фото),
@@ -144,14 +262,22 @@ fun PhotoViewer(file: File, secure: Boolean = false, onDismiss: () -> Unit) {
 
 /** Открыть файл во внешнем приложении или поделиться им. */
 fun openMedia(ctx: Context, file: File, name: String?, share: Boolean) {
-    val uri = FileProvider.getUriForFile(ctx, ctx.packageName + ".files", file)
+    val uri = runCatching { FileProvider.getUriForFile(ctx, ctx.packageName + ".files", file) }.getOrNull()
+    if (uri == null) { toast(ctx, "No app"); return }
     val ext = (name ?: file.name).substringAfterLast('.', "").lowercase()
     val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) ?: "application/octet-stream"
-    val intent = if (share) Intent(Intent.ACTION_SEND).apply { type = mime; putExtra(Intent.EXTRA_STREAM, uri) }
-                 else Intent(Intent.ACTION_VIEW).apply { setDataAndType(uri, mime) }
+    val intent = if (share) Intent(Intent.ACTION_SEND).apply {
+        type = mime
+        putExtra(Intent.EXTRA_STREAM, uri)
+        clipData = ClipData.newRawUri("", uri)
+    } else Intent(Intent.ACTION_VIEW).apply {
+        setDataAndType(uri, mime)
+        clipData = ClipData.newRawUri("", uri)
+    }
     intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     try { ctx.startActivity(Intent.createChooser(intent, name ?: file.name)) }
-    catch (e: ActivityNotFoundException) { toast(ctx, "No app") }
+    catch (_: ActivityNotFoundException) { toast(ctx, "No app") }
+    catch (_: Exception) { toast(ctx, "No app") }
 }
 
 @Composable

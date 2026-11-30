@@ -132,6 +132,6 @@ fun SwipeNavHost(nav: Nav, screen: @Composable (Screen) -> Unit) {
                 .graphicsLayer { translationX = dx.value }
                 .then(if (canBack && dx.value > 0f) Modifier.shadow(18.dp) else Modifier)
                 .background(Color(t.background))
-        ) { screen(top) }
+        ) { key(top) { screen(top) } }
     }
 }

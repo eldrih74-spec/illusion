@@ -50,6 +50,8 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -76,6 +78,9 @@ import com.illusion.messenger.IllusionApp
 import com.illusion.messenger.i18n.LocalStrings
 import com.illusion.messenger.media.Images
 import com.illusion.messenger.theme.LocalAppTheme
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import android.graphics.Canvas as ACanvas
 import android.graphics.Paint as APaint
 import android.graphics.Path as APath
@@ -157,9 +162,13 @@ fun CreatorScreen(nav: Nav, sticker: Boolean, packId: String?) {
     var canvasPx by remember { mutableFloatStateOf(1f) }
     var targetPack by remember { mutableStateOf(packId ?: store.packs.firstOrNull()?.id) }
     var customColor by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
-        if (uri != null) base = Images.loadSquare(ctx, uri, 512)
+        if (uri != null) scope.launch {
+            val loaded = withContext(Dispatchers.IO) { Images.loadSquare(ctx, uri, 512) }
+            if (loaded != null) base = loaded else toast(ctx, s["photo_failed"])
+        }
     }
 
     fun save() {
@@ -268,7 +277,7 @@ fun EmojiManagerScreen(nav: Nav) {
         if (store.emojis.isEmpty()) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Text(s["no_emoji"], color = Color(t.secondary))
         } else LazyVerticalGrid(GridCells.Adaptive(96.dp), Modifier.fillMaxSize().padding(8.dp)) {
-            gridItems(store.emojis.toList(), key = { it.code }) { e ->
+            gridItems(store.emojis.distinctBy { it.code }, key = { it.code }) { e ->
                 val mediaFile = remember(e.file) { store.media(e.file) }
                 Column(Modifier.padding(6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     if (mediaFile.exists()) StickerImage(mediaFile, Modifier.size(56.dp), 128)
@@ -290,20 +299,28 @@ fun StickerManagerScreen(nav: Nav) {
     val t = LocalAppTheme.current
     var newPack by remember { mutableStateOf(false) }
     var packToDelete by remember { mutableStateOf<String?>(null) }
-    var gifTarget by remember { mutableStateOf<String?>(null) }
+    var gifTarget by rememberSaveable { mutableStateOf<String?>(null) }
     val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
     // Готовые анимации (GIF / animated WebP) добавляются в набор как есть
     val gifPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         val pid = gifTarget
-        if (uri != null && pid != null) {
-            val ext = when (ctx.contentResolver.getType(uri)) { "image/gif" -> "gif"; "image/webp" -> "webp"; else -> null }
-            if (ext == null) toast(ctx, s["animated_only"])
-            else {
-                val bytes = Images.readLimited(ctx, uri, 3L * 1024 * 1024)
-                if (bytes == null) toast(ctx, s["animated_too_big"]) else store.addSticker(pid, store.saveMedia(bytes, ext))
-            }
-        }
         gifTarget = null
+        if (uri != null && pid != null) scope.launch {
+            val mime = ctx.contentResolver.getType(uri)
+            val ext = when (mime) {
+                "image/gif" -> "gif"
+                "image/webp" -> "webp"
+                else -> withContext(Dispatchers.IO) { Images.displayName(ctx, uri) }
+                    ?.substringAfterLast('.', "")?.lowercase()?.takeIf { it in setOf("gif", "webp") }
+            }
+            if (ext == null) { toast(ctx, s["animated_only"]); return@launch }
+            val saved = withContext(Dispatchers.IO) {
+                val bytes = Images.readLimited(ctx, uri, 3L * 1024 * 1024) ?: return@withContext null
+                store.saveMedia(bytes, ext)
+            }
+            if (saved == null) toast(ctx, s["animated_too_big"]) else store.addSticker(pid, saved)
+        }
     }
 
     Column(Modifier.fillMaxSize()) {
@@ -313,7 +330,7 @@ fun StickerManagerScreen(nav: Nav) {
         if (store.packs.isEmpty()) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             TextButton(onClick = { newPack = true }) { Text("+ " + s["new_pack"]) }
         } else LazyColumn(Modifier.fillMaxSize()) {
-            items(store.packs.toList(), key = { it.id }) { p ->
+            items(store.packs.distinctBy { it.id }, key = { it.id }) { p ->
                 Column(Modifier.fillMaxWidth().padding(12.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(p.name, fontWeight = FontWeight.SemiBold, fontSize = 17.sp, color = Color(t.text), modifier = Modifier.weight(1f))
@@ -321,7 +338,7 @@ fun StickerManagerScreen(nav: Nav) {
                         IconButton(onClick = { nav.go(Screen.Creator(sticker = true, packId = p.id)) }) { Icon(Ic.Add, null, tint = Color(t.accent)) }
                         IconButton(onClick = { packToDelete = p.id }) { Icon(Ic.Delete, null, tint = Color(t.secondary)) }
                     }
-                    p.stickers.chunked(4).forEach { row ->
+                    p.stickers.distinctBy { it.id }.chunked(4).forEach { row ->
                         Row(Modifier.fillMaxWidth()) {
                             row.forEach { st ->
                                 Box(Modifier.weight(1f).aspectRatio(1f).padding(4.dp).combinedClickable(onClick = {}, onLongClick = { store.removeSticker(p.id, st.id) })) {

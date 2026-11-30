@@ -53,7 +53,11 @@ object Avatars {
 
     private lateinit var dir: File
     private val main = Handler(Looper.getMainLooper())
-    private val cache = ConcurrentHashMap<String, ImageBitmap>()
+    private val ioLock = Any()
+    private val cache = object : LruCache<String, ImageBitmap>(16 * 1024 * 1024) {
+        override fun sizeOf(key: String, value: ImageBitmap): Int =
+            (value.width.toLong() * value.height.toLong() * 4L).coerceIn(1L, Int.MAX_VALUE.toLong()).toInt()
+    }
     private val hashes = ConcurrentHashMap<String, String>()
     val version = mutableStateMapOf<String, Int>()
 
@@ -68,52 +72,69 @@ object Avatars {
     fun has(id: String) = file(id).exists()
     fun animFile(id: String): File = File(dir, safe(id) + ".anim")
     fun hasAnim(id: String) = animFile(id).exists()
-    fun animBytes(id: String): ByteArray? = animFile(id).takeIf { it.exists() }?.readBytes()
+    fun animBytes(id: String): ByteArray? = synchronized(ioLock) {
+        runCatching { animFile(id).takeIf { it.exists() }?.readBytes() }.getOrNull()
+    }
 
     /** SHA-256 файла; "" — аватарки нет. */
-    fun hash(id: String): String {
+    fun hash(id: String): String = synchronized(ioLock) {
         hashes[id]?.let { return it }
         val f = file(id)
         if (!f.exists()) return ""
-        val md = MessageDigest.getInstance("SHA-256")
-        md.update(f.readBytes())
-        animFile(id).takeIf { it.exists() }?.let { md.update("anim".toByteArray()); md.update(it.readBytes()) }
-        val h = md.digest().joinToString("") { "%02x".format(it) }
-        hashes[id] = h
-        return h
+        return runCatching {
+            val md = MessageDigest.getInstance("SHA-256")
+            md.update(f.readBytes())
+            animFile(id).takeIf { it.exists() }?.let { md.update("anim".toByteArray()); md.update(it.readBytes()) }
+            val h = md.digest().joinToString("") { "%02x".format(it) }
+            hashes[id] = h
+            h
+        }.getOrDefault("")
     }
 
-    fun bytes(id: String): ByteArray? = file(id).takeIf { it.exists() }?.readBytes()
+    fun bytes(id: String): ByteArray? = synchronized(ioLock) {
+        runCatching { file(id).takeIf { it.exists() }?.readBytes() }.getOrNull()
+    }
 
     /** Картинка для экрана. Вызывать внутри композиции: чтение [version] подписывает экран на изменения. */
-    fun image(id: String): ImageBitmap? {
+    fun image(id: String): ImageBitmap? = runCatching {
         val v = version[id] ?: 0
         val key = "$id:$v"
-        cache[key]?.let { return it }
+        cache.get(key)?.let { return it }
         val f = file(id)
         if (!f.exists()) return null
         val bmp = BitmapFactory.decodeFile(f.absolutePath) ?: return null
-        return bmp.asImageBitmap().also { img -> cache.keys.filter { it.startsWith("$id:") }.forEach { cache.remove(it) }; cache[key] = img }
-    }
+        bmp.asImageBitmap().also { img ->
+            cache.snapshot().keys.filter { it.startsWith("$id:") }.forEach { cache.remove(it) }
+            cache.put(key, img)
+        }
+    }.getOrNull()
 
     /** Сохранить. Проверяем, что это правда картинка, и пережимаем её сами — чужим байтам не доверяем. */
-    fun save(id: String, data: ByteArray, keepAnim: Boolean = false): Boolean {
-        if (data.isEmpty() || data.size > MAX_BYTES * 4) return false
-        val src = BitmapFactory.decodeByteArray(data, 0, data.size) ?: return false
-        val side = minOf(src.width, src.height)
-        if (side < 16) return false
-        val crop = Bitmap.createBitmap(src, (src.width - side) / 2, (src.height - side) / 2, side, side)
-        val sq = if (side == SIZE) crop else Bitmap.createScaledBitmap(crop, SIZE, SIZE, true)
-        val out = ByteArrayOutputStream().also { sq.compress(Bitmap.CompressFormat.JPEG, 85, it) }.toByteArray()
-        val tmp = File(dir, safe(id) + ".tmp")
-        tmp.writeBytes(out)
-        if (!tmp.renameTo(file(id))) { file(id).delete(); tmp.renameTo(file(id)) }
-        if (!keepAnim) animFile(id).delete()     // новое фото заменяет видео-аватарку
-        changed(id)
-        return true
+    fun save(id: String, data: ByteArray, keepAnim: Boolean = false): Boolean = synchronized(ioLock) {
+        runCatching {
+            if (data.isEmpty() || data.size > MAX_BYTES * 4) return false
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(data, 0, data.size, bounds)
+            if (bounds.outWidth !in 16..2048 || bounds.outHeight !in 16..2048) return false
+            var sample = 1
+            while (maxOf(bounds.outWidth / sample, bounds.outHeight / sample) > SIZE * 2) sample *= 2
+            val src = BitmapFactory.decodeByteArray(data, 0, data.size, BitmapFactory.Options().apply { inSampleSize = sample })
+                ?: return false
+            val side = minOf(src.width, src.height)
+            if (side < 16) return false
+            val crop = Bitmap.createBitmap(src, (src.width - side) / 2, (src.height - side) / 2, side, side)
+            val sq = if (side == SIZE) crop else Bitmap.createScaledBitmap(crop, SIZE, SIZE, true)
+            val out = ByteArrayOutputStream().also { sq.compress(Bitmap.CompressFormat.JPEG, 85, it) }.toByteArray()
+            val tmp = File(dir, safe(id) + ".tmp")
+            tmp.writeBytes(out)
+            if (!tmp.renameTo(file(id))) { file(id).delete(); tmp.renameTo(file(id)) }
+            if (!keepAnim) animFile(id).delete()     // новое фото заменяет видео-аватарку
+            changed(id)
+            true
+        }.getOrDefault(false)
     }
 
-    fun remove(id: String) {
+    fun remove(id: String) = synchronized(ioLock) {
         val a = file(id).delete()
         val b = animFile(id).delete()
         if (a || b) changed(id)
@@ -121,6 +142,7 @@ object Avatars {
 
     private fun changed(id: String) {
         hashes.remove(id)
+        cache.snapshot().keys.filter { it.startsWith("$id:") }.forEach { cache.remove(it) }
         animCache.snapshot().keys.filter { it.startsWith("$id:") }.forEach { animCache.remove(it) }
         main.post { version[id] = (version[id] ?: 0) + 1 }
     }
@@ -148,27 +170,32 @@ object Avatars {
     } catch (e: Exception) { null }
 
     /** Сохранить видео-аватарку (свою или полученную). Первый кадр становится обычным фото — для старых версий. */
-    fun saveAnim(id: String, data: ByteArray): Boolean {
-        if (data.size > MAX_ANIM_BYTES) return false
-        val (_, frames) = parse(data) ?: return false
-        for (f in frames) {
-            val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            BitmapFactory.decodeByteArray(f, 0, f.size, o)
-            if (o.outWidth !in 16..1024 || o.outHeight !in 16..1024) return false
-        }
-        val tmp = File(dir, safe(id) + ".anim.tmp")
-        tmp.writeBytes(data)
-        if (!tmp.renameTo(animFile(id))) { animFile(id).delete(); tmp.renameTo(animFile(id)) }
-        return save(id, frames[0], keepAnim = true)
+    fun saveAnim(id: String, data: ByteArray): Boolean = synchronized(ioLock) {
+        runCatching {
+            if (data.size > MAX_ANIM_BYTES) return false
+            val (_, frames) = parse(data) ?: return false
+            for (f in frames) {
+                val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeByteArray(f, 0, f.size, o)
+                if (o.outWidth !in 16..512 || o.outHeight !in 16..512) return false
+            }
+            val tmp = File(dir, safe(id) + ".anim.tmp")
+            tmp.writeBytes(data)
+            val ok = save(id, frames[0], keepAnim = true)
+            if (!ok) { tmp.delete(); return false }
+            if (!tmp.renameTo(animFile(id))) { animFile(id).delete(); tmp.renameTo(animFile(id)) }
+            changed(id)
+            true
+        }.getOrDefault(false)
     }
 
     fun cachedAnim(id: String): AnimAvatar? = animCache.get("$id:${version[id] ?: 0}")
 
-    /** Загрузить кадры (с диска, в фоновом потоке). */
-    fun loadAnim(id: String): AnimAvatar? {
-        val key = "$id:${version[id] ?: 0}"
+    /** Загрузить кадры (с диска, в фоновом потоке). [v] — версия с главного потока, чтобы не читать SnapshotStateMap в фоне. */
+    fun loadAnim(id: String, v: Int = 0): AnimAvatar? = runCatching {
+        val key = "$id:$v"
         animCache.get(key)?.let { return it }
-        val data = animBytes(id) ?: return null
+        val data = synchronized(ioLock) { animBytes(id) } ?: return null
         val (fps, frames) = parse(data) ?: return null
         val opts = BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.RGB_565 }   // вдвое меньше памяти
         var bytes = 0
@@ -176,8 +203,8 @@ object Avatars {
             BitmapFactory.decodeByteArray(f, 0, f.size, opts)?.also { bytes += it.byteCount }?.asImageBitmap()
         }
         if (imgs.size < 2) return null
-        return AnimAvatar(fps, imgs, bytes).also { animCache.put(key, it) }
-    }
+        AnimAvatar(fps, imgs, bytes).also { animCache.put(key, it) }
+    }.getOrNull()
 
     private fun square(src: Bitmap, size: Int): Bitmap {
         val side = minOf(src.width, src.height)
@@ -205,7 +232,7 @@ object Avatars {
         return try {
             r.setDataSource(ctx, uri)
             frameAt(r, ms)?.let { square(it, size) }
-        } catch (e: Exception) { null } finally { runCatching { r.release() } }
+        } catch (e: Throwable) { null } finally { runCatching { r.release() } }
     }
 
     /** Видео → файл видео-аватарки: 3 секунды с [startMs], 12 кадров/с, квадрат 256×256. */
@@ -236,6 +263,6 @@ object Avatars {
                 flush()
             }
             out.toByteArray().takeIf { it.size <= MAX_ANIM_BYTES }
-        } catch (e: Exception) { null } finally { runCatching { r.release() } }
+        } catch (e: Throwable) { null } finally { runCatching { r.release() } }
     }
 }

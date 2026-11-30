@@ -356,6 +356,9 @@ object BaseStrings {
         "cancel" to "Отмена",
         "folders_all" to "Все",
         "chat_folders" to "Папки чатов",
+        "disappearing_file" to "Исчезающий файл — удалится у обоих через выбранное время после отправки",
+        "folders_enabled" to "Использовать папки чатов",
+        "folders_disabled_hint" to "Папки сейчас выключены — список чатов не фильтруется. Включите переключатель выше, чтобы создавать папки и сортировать чаты.",
         "add_to_folder" to "Добавить в папку",
         "no_folders_yet" to "Пока нет папок — создайте ниже",
         "new_folder_name" to "Название папки",
@@ -456,7 +459,6 @@ object BaseStrings {
         "added_to_trash" to "Добавлено в «Избранное»",
         "removed_from_trash" to "Убрано из «Избранного»",
         "trash_empty" to "Пока пусто. Удержите эмодзи или стикер в других вкладках, чтобы добавить сюда.",
-        "pick_color" to "Выбор цвета",
         "color_wheel_hint" to "Коснитесь или потяните по кругу — цвет и насыщенность, ползунок ниже — яркость",
         "theme_icon" to "Значок темы",
         "theme_icon_hint" to "Показывается в списке тем. Необязательно",
@@ -940,7 +942,6 @@ object BaseStrings {
         "added_to_trash" to "Added to Favorites",
         "removed_from_trash" to "Removed from Favorites",
         "trash_empty" to "Empty for now. Long-press an emoji or sticker in other tabs to add it here.",
-        "pick_color" to "Pick a color",
         "color_wheel_hint" to "Tap or drag on the wheel for hue and saturation, the slider below sets brightness",
         "theme_icon" to "Theme icon",
         "theme_icon_hint" to "Shown in the themes list. Optional",
@@ -986,11 +987,13 @@ data class Lang(val code: String, val name: String, val strings: Map<String, Str
 
     companion object {
         fun fromJson(o: JSONObject): Lang {
-            val so = o.getJSONObject("strings")
+            val so = o.optJSONObject("strings") ?: JSONObject()
             val m = LinkedHashMap<String, String>()
-            so.keys().forEach { k -> m[k] = so.getString(k) }
-            val code = o.getString("code")
-            return Lang(code, o.optString("name", code), m)
+            so.keys().forEach { k -> m[k] = so.optString(k, "") }
+            val code = o.getString("code").trim()
+            require(code.isNotEmpty()) { "Empty language code" }
+            val name = o.optString("name", code).ifBlank { code }
+            return Lang(code, name, m)
         }
     }
 }
@@ -1012,24 +1015,55 @@ class LangManager(context: Context) {
         prefs.getString("current", null) ?: if (Locale.getDefault().language == "ru") "ru" else "en"
     )
         private set
-    val current: Lang get() = langs.firstOrNull { it.code == currentCode } ?: langs.first()
+    val current: Lang get() = langs.firstOrNull { it.code.equals(currentCode, ignoreCase = true) } ?: langs.first()
 
-    init { load() }
+    @Volatile
+    private var snapshotLang: Lang = current
 
-    fun find(code: String) = langs.firstOrNull { it.code == code }
+    init { load(); updateSnapshot() }
 
-    fun select(code: String) { currentCode = code; prefs.edit().putString("current", code).apply() }
+    /** Потокобезопасный снимок текущего языка для фоновых потоков (сервис, уведомления, проверка обновлений). */
+    fun currentSnapshot(): Lang = snapshotLang
+
+    fun currentStringsSnapshot(): Strings = Strings(snapshotLang.strings)
+
+    private fun updateSnapshot() {
+        snapshotLang = langs.firstOrNull { it.code.equals(currentCode, ignoreCase = true) } ?: langs.first()
+    }
+
+    fun find(code: String) = langs.firstOrNull { it.code.equals(code, ignoreCase = true) }
+
+    fun select(code: String) {
+        val target = find(code)?.code ?: return
+        currentCode = target
+        updateSnapshot()
+        prefs.edit().putString("current", target).apply()
+    }
 
     fun save(l: Lang) {
-        val i = langs.indexOfFirst { it.code == l.code }
-        if (i >= 0) { if (langs[i].builtIn) return; langs[i] = l } else langs.add(l)
+        val code = l.code.trim()
+        if (code.isEmpty()) return
+        val clean = l.copy(code = code, name = l.name.ifBlank { code }, builtIn = false)
+        val i = langs.indexOfFirst { it.code.equals(code, ignoreCase = true) }
+        if (i >= 0) {
+            if (langs[i].builtIn) return
+            langs[i] = clean
+        } else {
+            langs.add(clean)
+        }
+        updateSnapshot()
         persist()
     }
 
     fun delete(code: String) {
-        if (find(code)?.builtIn != false) return
-        langs.removeAll { it.code == code }
-        if (currentCode == code) select("ru")
+        val existing = find(code) ?: return
+        if (existing.builtIn) return
+        langs.removeAll { it.code.equals(existing.code, ignoreCase = true) }
+        if (currentCode.equals(existing.code, ignoreCase = true)) {
+            select("ru")
+        } else {
+            updateSnapshot()
+        }
         persist()
     }
 
@@ -1038,20 +1072,33 @@ class LangManager(context: Context) {
     fun import(json: String): Lang? = runCatching {
         var l = Lang.fromJson(JSONObject(json.trim()))
         while (find(l.code)?.builtIn == true) l = l.copy(code = l.code + "_x")
-        save(l); l
+        save(l)
+        find(l.code) ?: l
     }.getOrNull()
 
     private fun persist() {
         val a = JSONArray()
         langs.filter { !it.builtIn }.forEach { a.put(it.toJson()) }
-        runCatching { file.writeText(a.toString()) }
+        runCatching {
+            val tmp = File(file.parentFile, file.name + ".tmp")
+            tmp.writeText(a.toString())
+            if (!tmp.renameTo(file)) file.writeText(a.toString())
+        }
     }
 
     private fun load() {
         if (!file.exists()) return
         runCatching {
             val a = JSONArray(file.readText())
-            for (i in 0 until a.length()) langs.add(Lang.fromJson(a.getJSONObject(i)))
+            for (i in 0 until a.length()) {
+                runCatching {
+                    val l = Lang.fromJson(a.getJSONObject(i))
+                    if (langs.none { it.code.equals(l.code, ignoreCase = true) }) {
+                        langs.add(l)
+                    }
+                }
+            }
         }
+        if (find(currentCode) == null) currentCode = "ru"
     }
 }
