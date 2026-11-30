@@ -72,6 +72,7 @@ import com.illusion.messenger.theme.LocalAppTheme
 import com.illusion.messenger.theme.accentGradientEnd
 
 import kotlin.math.sin
+import kotlin.math.PI
 
 /*
  * «Жидкое стекло» как в Telegram 2026: полупрозрачные панели, под которыми размыто то, что лежит ниже.

@@ -66,9 +66,10 @@ import com.illusion.messenger.i18n.LocalStrings
 import com.illusion.messenger.i18n.Strings
 import com.illusion.messenger.theme.LocalAppTheme
 import com.illusion.messenger.theme.accentGradientEnd
+import kotlinx.coroutines.delay
 
 
-data class ChatItem(val id: String, val name: String, val isGroup: Boolean, val verified: Boolean,
+data class ChatItem
                     val disappearSec: Int, val online: Boolean)
 
 fun previewOf(m: ChatMessage?, s: Strings): String {
