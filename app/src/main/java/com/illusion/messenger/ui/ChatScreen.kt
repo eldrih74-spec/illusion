@@ -1,5 +1,7 @@
 package com.illusion.messenger.ui
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.runtime.key
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
@@ -1307,11 +1309,24 @@ private fun Reactions(m: ChatMessage) {
     val t = LocalAppTheme.current
     Row(Modifier.padding(top = 3.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         m.reactions.values.groupingBy { it }.eachCount().forEach { (e, n) ->
-            val noto = if (NotoEmoji.volumetric) NotoEmoji.byText[e] else null
-            Row(Modifier.clip(RoundedCornerShape(10.dp)).background(Color(t.accent).copy(alpha = 0.18f))
-                .padding(horizontal = 6.dp, vertical = 1.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (noto != null) NotoStatic(noto, 17.dp) else Text(e, fontSize = 14.sp, color = Color(t.text))
-                if (n > 1) Text(" $n", fontSize = 13.sp, color = Color(t.text))
+            // key(e) даёт каждому новому эмодзи свою identity: когда реакция появляется
+            // впервые, запускается анимация "выскакивания" пружиной с лёгким перелётом,
+            // а не мгновенное появление плашки.
+            key(e) {
+                val scale = remember { Animatable(0.3f) }
+                val fade = remember { Animatable(0f) }
+                LaunchedEffect(Unit) {
+                    launch { fade.animateTo(1f, tween(140)) }
+                    scale.animateTo(1.15f, spring(dampingRatio = 0.45f, stiffness = Spring.StiffnessMedium))
+                    scale.animateTo(1f, spring(dampingRatio = 0.6f, stiffness = Spring.StiffnessMedium))
+                }
+                val noto = if (NotoEmoji.volumetric) NotoEmoji.byText[e] else null
+                Row(Modifier.graphicsLayer { scaleX = scale.value; scaleY = scale.value; alpha = fade.value }
+                    .clip(RoundedCornerShape(10.dp)).background(Color(t.accent).copy(alpha = 0.18f))
+                    .padding(horizontal = 6.dp, vertical = 1.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (noto != null) NotoStatic(noto, 17.dp) else Text(e, fontSize = 14.sp, color = Color(t.text))
+                    if (n > 1) Text(" $n", fontSize = 13.sp, color = Color(t.text))
+                }
             }
         }
     }

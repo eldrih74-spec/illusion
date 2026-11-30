@@ -11,6 +11,8 @@ import androidx.compose.animation.AnimatedContent
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -230,11 +232,42 @@ fun GlassMessageMenu(
         ) {
             reactions.forEach { e ->
                 val sel = myReaction == e
+                val tapScope = rememberCoroutineScope()
+                val tapScale = remember(e) { Animatable(1f) }
+                val ghostY = remember(e) { Animatable(0f) }
+                val ghostAlpha = remember(e) { Animatable(0f) }
+                val ghostScale = remember(e) { Animatable(1f) }
+                var showGhost by remember(e) { mutableStateOf(false) }
                 Box(Modifier.size(42.dp).clip(CircleShape)
                     .background(if (sel) Color(t.accent).copy(alpha = 0.25f) else Color.Transparent)
-                    .clickable { onReact(e); onDismiss() }, contentAlignment = Alignment.Center) {
+                    .graphicsLayer { scaleX = tapScale.value; scaleY = tapScale.value }
+                    .clickable {
+                        onReact(e)
+                        // "Призрак" — полупрозрачная копия эмодзи всплывает вверх и тает, а сам
+                        // значок в этот момент слегка сжимается (отклик на тап), прежде чем меню
+                        // закроется — визуально сообщение "эта реакция улетела к сообщению".
+                        showGhost = true
+                        tapScope.launch {
+                            tapScale.animateTo(0.82f, tween(110))
+                            tapScale.animateTo(1f, spring(dampingRatio = 0.5f, stiffness = Spring.StiffnessMedium))
+                        }
+                        tapScope.launch {
+                            ghostY.snapTo(0f); ghostAlpha.snapTo(1f); ghostScale.snapTo(0.8f)
+                            launch { ghostY.animateTo(-46f, tween(480, easing = FastOutSlowInEasing)) }
+                            launch { ghostScale.animateTo(1.3f, tween(480, easing = FastOutSlowInEasing)) }
+                            ghostAlpha.animateTo(0f, tween(420, delayMillis = 60))
+                            onDismiss()
+                        }
+                    }, contentAlignment = Alignment.Center) {
                     val noto = if (NotoEmoji.volumetric) NotoEmoji.byText[e] else null
                     if (noto != null) NotoStatic(noto, 30.dp) else Text(e, fontSize = 24.sp)
+                    if (showGhost) Text(
+                        e, fontSize = 24.sp,
+                        modifier = Modifier.graphicsLayer {
+                            translationY = ghostY.value; alpha = ghostAlpha.value
+                            scaleX = ghostScale.value; scaleY = ghostScale.value
+                        }
+                    )
                 }
             }
         }
