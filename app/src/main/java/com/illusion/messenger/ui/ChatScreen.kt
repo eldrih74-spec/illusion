@@ -170,6 +170,7 @@ import com.illusion.messenger.security.Identity
 import com.illusion.messenger.theme.IllusionMaterialTheme
 import com.illusion.messenger.theme.LocalAppTheme
 import com.illusion.messenger.theme.IllusionTheme
+import com.illusion.messenger.theme.bubbleOutBrush
 import com.illusion.messenger.voice.VoiceTranscriber
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -1394,36 +1395,43 @@ fun MessageBubble(m: ChatMessage, nameOf: (ChatMessage) -> String, showSender: B
                 Reactions(m)
                 MetaRow(m, pill = true)
             }
-            else -> Surface(mod, shape = shape, color = bubbleColor, shadowElevation = 0.5.dp) {
-                Column(Modifier.padding(horizontal = if (m.kind == MsgKind.PHOTO) 4.dp else 10.dp, vertical = if (m.kind == MsgKind.PHOTO) 4.dp else 6.dp),
-                    horizontalAlignment = Alignment.End) {
-                    Box(Modifier.align(Alignment.Start).padding(horizontal = if (m.kind == MsgKind.PHOTO) 6.dp else 0.dp)) { senderLabel() }
-                    m.replyTo?.let { Box(Modifier.align(Alignment.Start)) { ReplyQuote(it, nameOf) } }
-                    when (m.kind) {
-                        MsgKind.TEXT -> Column(Modifier.align(Alignment.Start)) {
-                            EmojiText(m.text, Color(t.text))
-                            // Если в тексте есть ссылка — показываем превью сайта (картинка+заголовок+описание),
-                            // как в Telegram. Загружается локально на устройстве при показе сообщения.
-                            LinkPreview.firstUrl(m.text)?.let { url ->
-                                LinkPreviewCard(url, t)
+            else -> {
+                // Флагманский вид пузыря: исходящие — мягкий градиент на основе bubbleOut,
+                // входящие — матовое "стекло" (тот же компонент, что в шапке/панели ввода),
+                // вместо плоской сплошной заливки.
+                val bubbleContent: @Composable () -> Unit = {
+                    Column(Modifier.padding(horizontal = if (m.kind == MsgKind.PHOTO) 4.dp else 10.dp, vertical = if (m.kind == MsgKind.PHOTO) 4.dp else 6.dp),
+                        horizontalAlignment = Alignment.End) {
+                        Box(Modifier.align(Alignment.Start).padding(horizontal = if (m.kind == MsgKind.PHOTO) 6.dp else 0.dp)) { senderLabel() }
+                        m.replyTo?.let { Box(Modifier.align(Alignment.Start)) { ReplyQuote(it, nameOf) } }
+                        when (m.kind) {
+                            MsgKind.TEXT -> Column(Modifier.align(Alignment.Start)) {
+                                EmojiText(m.text, Color(t.text))
+                                // Если в тексте есть ссылка — показываем превью сайта (картинка+заголовок+описание),
+                                // как в Telegram. Загружается локально на устройстве при показе сообщения.
+                                LinkPreview.firstUrl(m.text)?.let { url ->
+                                    LinkPreviewCard(url, t)
+                                }
                             }
-                        }
-                        MsgKind.PHOTO -> {
-                            val img by produceState<ImageBitmap?>(null, m.file) {
-                                value = withContext(Dispatchers.IO) { file?.let { Images.load(it, 1024) } }
+                            MsgKind.PHOTO -> {
+                                val img by produceState<ImageBitmap?>(null, m.file) {
+                                    value = withContext(Dispatchers.IO) { file?.let { Images.load(it, 1024) } }
+                                }
+                                val loaded = img
+                                if (loaded != null) Image(loaded, null,
+                                    Modifier.widthIn(max = 280.dp).heightIn(max = 340.dp).clip(RoundedCornerShape(12.dp)),
+                                    contentScale = ContentScale.Fit)
+                                else Text("📷", fontSize = 48.sp)
                             }
-                            val loaded = img
-                            if (loaded != null) Image(loaded, null,
-                                Modifier.widthIn(max = 280.dp).heightIn(max = 340.dp).clip(RoundedCornerShape(12.dp)),
-                                contentScale = ContentScale.Fit)
-                            else Text("📷", fontSize = 48.sp)
+                            MsgKind.FILE -> Box(Modifier.align(Alignment.Start)) { FileBubbleContent(file, m.fileName) }
+                            else -> file?.let { VoiceBubble(it) }
                         }
-                        MsgKind.FILE -> Box(Modifier.align(Alignment.Start)) { FileBubbleContent(file, m.fileName) }
-                        else -> file?.let { VoiceBubble(it) }
+                        Box(Modifier.align(Alignment.Start)) { Reactions(m) }
+                        Box(Modifier.padding(horizontal = if (m.kind == MsgKind.PHOTO) 6.dp else 0.dp)) { MetaRow(m, pill = false) }
                     }
-                    Box(Modifier.align(Alignment.Start)) { Reactions(m) }
-                    Box(Modifier.padding(horizontal = if (m.kind == MsgKind.PHOTO) 6.dp else 0.dp)) { MetaRow(m, pill = false) }
                 }
+                if (m.outgoing) Box(mod.clip(shape).background(t.bubbleOutBrush())) { bubbleContent() }
+                else GlassSurface(state = null, shape = shape, modifier = mod, blur = 20.dp, tintColor = bubbleColor) { bubbleContent() }
             }
         }
     }
@@ -1524,7 +1532,13 @@ fun VoiceBubble(file: File) {
     val duration by produceState(0L, file.absolutePath) {
         value = withContext(Dispatchers.IO) { Images.durationMs(file) }
     }
-    val bars = remember(file) { val r = Random(file.name.hashCode()); List(32) { 0.25f + r.nextFloat() * 0.75f } }
+    // Пока настоящая форма волны декодируется (или если не вышло) — показываем те же
+    // псевдослучайные полоски, что и раньше, чтобы не было пустого места; как только
+    // Images.waveform() вернёт реальные амплитуды из самого аудио — подменяем плавно.
+    val fallbackBars = remember(file) { val r = Random(file.name.hashCode()); List(32) { 0.25f + r.nextFloat() * 0.75f } }
+    val bars by produceState(fallbackBars, file.absolutePath) {
+        value = withContext(Dispatchers.IO) { Images.waveform(file, 32) ?: fallbackBars }
+    }
     LaunchedEffect(playing) {
         if (playing) while (true) { progress = AudioPlayer.position(); delay(100) } else progress = 0f
     }

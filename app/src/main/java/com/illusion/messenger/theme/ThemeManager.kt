@@ -102,6 +102,21 @@ fun IllusionTheme.accentGradientEnd(): Int {
 }
 fun IllusionTheme.accentBrush(): Brush = Brush.linearGradient(listOf(Color(accent), Color(accentGradientEnd())))
 
+/**
+ * Второй цвет лёгкого градиента для ЛЮБОГО базового цвета (не только акцента) — тот же
+ * сдвиг оттенка/яркости, что и accentGradientEnd(), но без привязки к конкретному полю темы.
+ * Используется для градиента исходящих пузырей сообщений (на основе bubbleOut), чтобы
+ * пузырь выглядел «флагманским» в любой теме, включая пользовательские.
+ */
+private fun shiftedGradientEnd(base: Int): Int {
+    val hsv = FloatArray(3)
+    android.graphics.Color.colorToHSV(base, hsv)
+    hsv[0] = (hsv[0] - 30f + 360f) % 360f
+    hsv[2] = (hsv[2] * 0.90f).coerceIn(0f, 1f)
+    return android.graphics.Color.HSVToColor(android.graphics.Color.alpha(base), hsv)
+}
+fun IllusionTheme.bubbleOutBrush(): Brush = Brush.linearGradient(listOf(Color(bubbleOut), Color(shiftedGradientEnd(bubbleOut))))
+
 private fun c(v: Long) = v.toInt()
 
 val BUILT_IN_THEMES = listOf(

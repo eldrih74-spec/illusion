@@ -58,8 +58,99 @@ object Images {
         } catch (e: Exception) { 0L } finally { runCatching { r.release() } }
     }
 
+    private val waveformCache = java.util.concurrent.ConcurrentHashMap<String, List<Float>>()
+
+    /**
+     * Настоящие амплитуды голосового сообщения для отрисовки waveform (а не псевдослучайные
+     * полоски "на глаз"). Декодирует AAC/M4A через MediaExtractor+MediaCodec в PCM и усредняет
+     * громкость по `bars` равным отрезкам длительности записи.
+     * Полностью безопасно: любая ошибка (повреждённый файл, нет подходящего декодера, странный
+     * формат и т.п.) гасится через runCatching и возвращает null — вызывающая сторона тогда
+     * сама подставляет старые псевдослучайные полоски, поэтому это никогда не может привести к краху.
+     * Результат кэшируется по пути файла, повторный вызов для того же файла — мгновенный.
+     */
+    fun waveform(file: File, bars: Int = 32): List<Float>? {
+        val key = file.absolutePath
+        waveformCache[key]?.let { return it }
+        return runCatching {
+            val extractor = android.media.MediaExtractor()
+            extractor.setDataSource(file.absolutePath)
+            var trackIndex = -1
+            var format: android.media.MediaFormat? = null
+            for (i in 0 until extractor.trackCount) {
+                val f = extractor.getTrackFormat(i)
+                val mime = f.getString(android.media.MediaFormat.KEY_MIME) ?: ""
+                if (mime.startsWith("audio/")) { trackIndex = i; format = f; break }
+            }
+            if (trackIndex < 0 || format == null) { extractor.release(); return@runCatching null }
+            extractor.selectTrack(trackIndex)
+            val mime = format.getString(android.media.MediaFormat.KEY_MIME) ?: return@runCatching null
+            val codec = android.media.MediaCodec.createDecoderByType(mime)
+            codec.configure(format, null, null, 0)
+            codec.start()
+
+            val sums = DoubleArray(bars)
+            val counts = IntArray(bars)
+            val durationUs = if (format.containsKey(android.media.MediaFormat.KEY_DURATION)) format.getLong(android.media.MediaFormat.KEY_DURATION) else 1L
+            val bufferInfo = android.media.MediaCodec.BufferInfo()
+            var sawInputEOS = false
+            var sawOutputEOS = false
+            val timeoutUs = 10_000L
+            val startNanos = System.nanoTime()
+
+            // Защита от зависания на повреждённом/нестандартном файле — максимум ~4 сек декодирования.
+            while (!sawOutputEOS && System.nanoTime() - startNanos < 4_000_000_000L) {
+                if (!sawInputEOS) {
+                    val inIndex = codec.dequeueInputBuffer(timeoutUs)
+                    if (inIndex >= 0) {
+                        val inBuf = codec.getInputBuffer(inIndex)!!
+                        val sampleSize = extractor.readSampleData(inBuf, 0)
+                        if (sampleSize < 0) {
+                            codec.queueInputBuffer(inIndex, 0, 0, 0, android.media.MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                            sawInputEOS = true
+                        } else {
+                            val pts = extractor.sampleTime
+                            codec.queueInputBuffer(inIndex, 0, sampleSize, pts, 0)
+                            extractor.advance()
+                        }
+                    }
+                }
+                val outIndex = codec.dequeueOutputBuffer(bufferInfo, timeoutUs)
+                if (outIndex >= 0) {
+                    if (bufferInfo.size > 0) {
+                        val outBuf = codec.getOutputBuffer(outIndex)
+                        if (outBuf != null) {
+                            outBuf.position(bufferInfo.offset)
+                            outBuf.limit(bufferInfo.offset + bufferInfo.size)
+                            val shortBuf = outBuf.order(java.nio.ByteOrder.LITTLE_ENDIAN).asShortBuffer()
+                            val bucket = if (durationUs > 0)
+                                ((bufferInfo.presentationTimeUs.toDouble() / durationUs) * bars).toInt().coerceIn(0, bars - 1)
+                            else 0
+                            val n = shortBuf.remaining()
+                            if (n > 0) {
+                                var sum = 0.0
+                                for (i in 0 until n) { val v = shortBuf.get(i).toDouble(); sum += v * v }
+                                sums[bucket] += kotlin.math.sqrt(sum / n)
+                                counts[bucket] += 1
+                            }
+                        }
+                    }
+                    codec.releaseOutputBuffer(outIndex, false)
+                    if ((bufferInfo.flags and android.media.MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) sawOutputEOS = true
+                }
+            }
+            runCatching { codec.stop() }; runCatching { codec.release() }; runCatching { extractor.release() }
+
+            val raw = DoubleArray(bars) { i -> if (counts[i] > 0) sums[i] / counts[i] else 0.0 }
+            val maxV = raw.maxOrNull()?.takeIf { it > 0.0 } ?: return@runCatching null
+            val result = raw.map { (0.12 + 0.88 * (it / maxV)).toFloat().coerceIn(0.08f, 1f) }
+            waveformCache[key] = result
+            result
+        }.getOrNull()
+    }
+
     private fun decodeDownsampledUri(ctx: Context, uri: Uri, maxDim: Int): Bitmap? {
-        val safeMax = maxDim.coerceAtLeast(1)
+
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         ctx.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
         if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
