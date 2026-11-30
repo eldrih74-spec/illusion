@@ -450,9 +450,12 @@ class P2PNode(private val context: Context, private val store: Store, private va
         val ttl = ttlOverride ?: (g?.disappearSec ?: store.peer(chatId)?.disappearSec ?: 0)
         val now = System.currentTimeMillis()
         val targets = g?.members?.filter { it != store.myId } ?: emptyList()
+        // В личных чатах таймер исчезновения запускается не сразу при отправке, а только когда
+        // собеседник прочитает сообщение (см. Store.updateStatus/markRead). В группах нет события
+        // "прочитано" от всех участников, поэтому для них таймер по-прежнему идёт с момента отправки.
         val m = ChatMessage(UUID.randomUUID().toString(), chatId, true, kind, text, file, now, MsgStatus.PENDING,
-            fileName, replyTo, emptyMap(), false, if (ttl > 0) now + ttl * 1000L else 0L, null, targets,
-            null, if (g != null) ttl else 0, fwdFrom = fwdFrom)
+            fileName, replyTo, emptyMap(), false, if (ttl > 0 && g != null) now + ttl * 1000L else 0L, null, targets,
+            null, ttl, fwdFrom = fwdFrom)
         store.addMessage(m)
         if (g == null) { io.execute { deliver(m) }; return }
         // Подписываем в фоне (хэш медиа может быть долгим), потом рассылаем
@@ -990,8 +993,10 @@ class P2PNode(private val context: Context, private val store: Store, private va
                         (store.group(gid)?.members ?: emptyList()).filter { it != store.myId && it != author && it != pid && it !in seen }
                     }
                     val cid = chatId!!
+                    // Как и при отправке: в личных чатах входящее исчезающее сообщение не начинает
+                    // отсчёт сразу по получению — таймер стартует только когда оно будет прочитано.
                     val msg = ChatMessage(id, cid, false, kind, text, file, ts, MsgStatus.DELIVERED, fname, reply,
-                        emptyMap(), false, if (ttl > 0) now + ttl * 1000L else 0L,
+                        emptyMap(), false, if (ttl > 0 && gid.isNotEmpty()) now + ttl * 1000L else 0L,
                         if (gid.isNotEmpty()) author else null, relayTo, sig, ttl, fwdFrom = fwd)
                     store.addMessage(msg)
                     store.ui {

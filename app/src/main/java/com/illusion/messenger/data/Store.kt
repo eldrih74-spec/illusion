@@ -192,6 +192,10 @@ class Store(context: Context) {
         foldersEnabled = v
         prefs.edit().putBoolean("folders_enabled", v).apply()
     }
+    fun updateFavoritesPinned(v: Boolean) = ui {
+        favoritesPinned = v
+        prefs.edit().putBoolean("favorites_pinned", v).apply()
+    }
     fun renameFolder(id: String, name: String) = ui {
         val i = folders.indexOfFirst { it.id == id }
         if (i >= 0) { folders[i] = folders[i].copy(name = name); save() }
@@ -302,7 +306,13 @@ class Store(context: Context) {
     fun updateStatus(id: String, status: Int) = ui {
         val i = messages.indexOfFirst { it.id == id }
         if (i >= 0 && messages[i].status < status) {
-            messages[i] = messages[i].copy(status = status)
+            var mm = messages[i].copy(status = status)
+            // Исчезающее сообщение: таймер запускается только теперь, когда собеседник
+            // подтвердил прочтение (пришёл ответ "read"), а не в момент отправки.
+            if (status >= MsgStatus.READ && mm.ttlSec > 0 && mm.expiresAt == 0L) {
+                mm = mm.copy(expiresAt = System.currentTimeMillis() + mm.ttlSec * 1000L)
+            }
+            messages[i] = mm
             syncMessages()
             save()
         }
@@ -311,9 +321,14 @@ class Store(context: Context) {
     fun markRead(ids: Collection<String>) = ui {
         val set = ids.toSet()
         var changed = false
+        val now = System.currentTimeMillis()
         for (i in messages.indices) {
             if (messages[i].id in set && messages[i].status < MsgStatus.READ) {
-                messages[i] = messages[i].copy(status = MsgStatus.READ); changed = true
+                var mm = messages[i].copy(status = MsgStatus.READ)
+                // Аналогично: для своей (принимающей) стороны таймер исчезновения
+                // стартует только в момент, когда сообщение реально просмотрено.
+                if (mm.ttlSec > 0 && mm.expiresAt == 0L) mm = mm.copy(expiresAt = now + mm.ttlSec * 1000L)
+                messages[i] = mm; changed = true
             }
         }
         if (changed) {

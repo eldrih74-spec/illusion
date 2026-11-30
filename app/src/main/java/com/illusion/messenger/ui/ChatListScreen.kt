@@ -149,7 +149,7 @@ fun ChatListScreen(nav: Nav) {
                 }
             }
             // «Хлам» — папка «себе» для пересланных файлов и текстов. Закреплена сверху, как «Сохранённое» в Telegram.
-            if (query.isBlank() || s["trash_tab"].contains(query, ignoreCase = true)) {
+            if (store.favoritesPinned && (query.isBlank() || s["trash_tab"].contains(query, ignoreCase = true))) {
                 val lastTrash = store.trash.firstOrNull()
                 Row(
                     Modifier.padding(horizontal = 8.dp, vertical = 4.dp)

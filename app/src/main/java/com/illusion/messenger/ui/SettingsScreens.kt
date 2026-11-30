@@ -131,6 +131,8 @@ fun SettingsScreen(nav: Nav) {
                 SettingsCardDivider()
                 CategoryRow(Ic.Folder, s["chat_folders"], if (store.foldersEnabled) s["pin_on"] else s["pin_off"]) { showFolders = true }
                 SettingsCardDivider()
+                SwitchItem(Ic.Pin, s["favorites_pinned"], s["favorites_pinned_hint"], store.favoritesPinned) { store.updateFavoritesPinned(it) }
+                SettingsCardDivider()
                 CategoryRow(Ic.Info, s["about"], BuildConfig.VERSION_NAME) { nav.go(Screen.SettingsAbout) }
             }
             Spacer(Modifier.height(24.dp + LocalBottomInset.current))
