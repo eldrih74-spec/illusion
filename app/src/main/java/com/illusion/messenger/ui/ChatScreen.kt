@@ -51,6 +51,7 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.shadow
@@ -1712,6 +1713,25 @@ fun VideoCircle(file: File) {
 /** Панель: стандартные эмодзи / мои смайлики / стикеры. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
+fun AnimatedFavoritesStar(size: androidx.compose.ui.unit.Dp, tint: Color) {
+    // Большая анимированная звезда для вкладки «Избранное»: мягко пульсирует и покачивается,
+    // с лёгким свечением под ней — привлекает внимание к вкладке, не отвлекая резким движением.
+    val inf = rememberInfiniteTransition(label = "fav_star")
+    val scale by inf.animateFloat(0.92f, 1.08f, infiniteRepeatable(tween(1100, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "star_scale")
+    val rotation by inf.animateFloat(-8f, 8f, infiniteRepeatable(tween(1600, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "star_rot")
+    Box(Modifier.size(size), contentAlignment = Alignment.Center) {
+        Icon(
+            Ic.Star, null, tint = tint,
+            modifier = Modifier.size(size * 0.82f)
+                .graphicsLayer { scaleX = scale; scaleY = scale; rotationZ = rotation }
+                .shadow(6.dp, androidx.compose.foundation.shape.CircleShape, spotColor = tint, ambientColor = tint)
+        )
+    }
+}
+
+/** Панель: стандартные эмодзи / мои смайлики / стикеры. */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
 fun EmojiStickerPanel(
     onTab: (Int) -> Unit = {},
     onEmoji: (String) -> Unit,
@@ -1743,14 +1763,14 @@ fun EmojiStickerPanel(
 
     Column(Modifier.fillMaxWidth().height(300.dp).background(Color(t.background))) {
         ScrollableTabRow(selectedTabIndex = tab, containerColor = Color(t.background), contentColor = Color(t.accent), edgePadding = 8.dp) {
-            Tab(selected = tab == 0, onClick = { tab = 0 }, text = { Text(s["standard"]) })
+            Tab(selected = tab == 0, onClick = { tab = 0 }, text = { AnimatedFavoritesStar(22.dp, if (tab == 0) Color(t.accent) else Color(t.secondary)) })
             Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text(s["my_emoji"]) })
             Tab(selected = tab == 2, onClick = { tab = 2 }, text = { Text(s["stickers"]) })
             Tab(selected = tab == 3, onClick = { tab = 3 }, text = { Text(s["own_emoji_tab"]) })
-            Tab(selected = tab == 4, onClick = { tab = 4 }, text = { Text(s["trash_tab"]) })
+            Tab(selected = tab == 4, onClick = { tab = 4 }, text = { Text(s["standard"]) })
         }
         when (tab) {
-            0 -> LazyVerticalGrid(GridCells.Adaptive(44.dp), Modifier.fillMaxSize()) {
+            4 -> LazyVerticalGrid(GridCells.Adaptive(44.dp), Modifier.fillMaxSize()) {
                 gridItems(STANDARD_EMOJI) { e ->
                     val noto = if (NotoEmoji.volumetric) NotoEmoji.byText[e] else null
                     Box(Modifier.size(44.dp).clip(RoundedCornerShape(12.dp))
@@ -1816,8 +1836,8 @@ fun EmojiStickerPanel(
                     }
                 }
             }
-            // «Хлам»: избранные эмодзи и стикеры, добавленные долгим нажатием в других вкладках.
-            else -> {
+            // «Избранное»: избранные эмодзи и стикеры, добавленные долгим нажатием или автоматически при отправке.
+            else -> {   // tab == 0
                 val favEmoji = store.favoriteEmoji.distinct()
                 val favStickerFiles = store.favoriteStickers.toSet()
                 val favStickers = store.packs.flatMap { it.stickers }.filter { it.file in favStickerFiles }.distinctBy { it.id }
