@@ -302,7 +302,7 @@ fun StickerManagerScreen(nav: Nav) {
     var gifTarget by rememberSaveable { mutableStateOf<String?>(null) }
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
-    // Готовые анимации (GIF / animated WebP) добавляются в набор как есть
+    // Готовые анимации (GIF / animated WebP / WebM-видео) добавляются в набор как есть
     val gifPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         val pid = gifTarget
         gifTarget = null
@@ -311,12 +311,15 @@ fun StickerManagerScreen(nav: Nav) {
             val ext = when (mime) {
                 "image/gif" -> "gif"
                 "image/webp" -> "webp"
+                "video/webm" -> "webm"
                 else -> withContext(Dispatchers.IO) { Images.displayName(ctx, uri) }
-                    ?.substringAfterLast('.', "")?.lowercase()?.takeIf { it in setOf("gif", "webp") }
+                    ?.substringAfterLast('.', "")?.lowercase()?.takeIf { it in setOf("gif", "webp", "webm") }
             }
             if (ext == null) { toast(ctx, s["animated_only"]); return@launch }
             val saved = withContext(Dispatchers.IO) {
-                val bytes = Images.readLimited(ctx, uri, 3L * 1024 * 1024) ?: return@withContext null
+                // WebM-видео обычно весит больше, чем GIF/WebP того же содержания — даём ему более щедрый лимит.
+                val limit = if (ext == "webm") 8L * 1024 * 1024 else 3L * 1024 * 1024
+                val bytes = Images.readLimited(ctx, uri, limit) ?: return@withContext null
                 store.saveMedia(bytes, ext)
             }
             if (saved == null) toast(ctx, s["animated_too_big"]) else store.addSticker(pid, saved)

@@ -58,6 +58,13 @@ import java.io.File
  *  открытии на весь экран. */
 @Composable
 fun AnimatedOrStaticImage(file: File, modifier: Modifier, maxPx: Int = 720, crop: Boolean = true) {
+    // WebM — это видео (VP8/VP9), а не изображение: ImageDecoder его не декодирует, нужен
+    // настоящий видеоплеер. Переиспользуем тот же безопасный проигрыватель, что и для видео-
+    // сообщений, но закольцованным и без звука — так WebM-"стикер" ведёт себя как GIF/WebP.
+    if (file.extension.lowercase() == "webm" && file.exists()) {
+        SafeVideoSurface(file, modifier, looping = true, muted = true)
+        return
+    }
     val anim = remember(file.absolutePath) {
         if (Build.VERSION.SDK_INT >= 28 && file.extension.lowercase() in setOf("gif", "webp") && file.exists()) {
             runCatching { ImageDecoder.decodeDrawable(ImageDecoder.createSource(file)) }.getOrNull() as? AnimatedImageDrawable
@@ -76,7 +83,7 @@ fun AnimatedOrStaticImage(file: File, modifier: Modifier, maxPx: Int = 720, crop
     }
 }
 
-/** Стикер: статичный (PNG/WebP) или анимированный (GIF / animated WebP, Android 9+). */
+/** Стикер: статичный (PNG/WebP) или анимированный (GIF / animated WebP, Android 9+ / WebM-видео). */
 @Composable
 fun StickerImage(file: File, modifier: Modifier, maxPx: Int = 512) {
     AnimatedOrStaticImage(file, modifier, maxPx, crop = false)
