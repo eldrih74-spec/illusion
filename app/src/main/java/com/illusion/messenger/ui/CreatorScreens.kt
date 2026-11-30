@@ -334,7 +334,10 @@ fun StickerManagerScreen(nav: Nav) {
                 Column(Modifier.fillMaxWidth().padding(12.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(p.name, fontWeight = FontWeight.SemiBold, fontSize = 17.sp, color = Color(t.text), modifier = Modifier.weight(1f))
-                        IconButton(onClick = { gifTarget = p.id; gifPicker.launch("image/*") }) { Icon(Ic.Gif, s["import_animated"], tint = Color(t.accent)) }
+                        // "image/*" заставляет систему открыть урезанный альбомный пикер (Google Photos
+                        // и похожие), который часто вообще не показывает GIF/animated WebP файлы.
+                        // "*/*" открывает обычный проводник (Файлы/Загрузки и т.д.), где эти файлы видны.
+                        IconButton(onClick = { gifTarget = p.id; gifPicker.launch("*/*") }) { Icon(Ic.Gif, s["import_animated"], tint = Color(t.accent)) }
                         IconButton(onClick = { packToDelete = p.id }) { Icon(Ic.Delete, null, tint = Color(t.secondary)) }
                     }
                     p.stickers.distinctBy { it.id }.chunked(4).forEach { row ->
