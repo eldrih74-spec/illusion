@@ -269,6 +269,7 @@ object Notifier {
             .setContentText(s()["bg_running"])
             .setOngoing(true)
             .setPriority(NotificationCompat.PRIORITY_MIN)
+            .setVisibility(NotificationCompat.VISIBILITY_SECRET)
             .setContentIntent(openIntent(ctx, null))
             .build()
 

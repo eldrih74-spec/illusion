@@ -130,8 +130,7 @@ class MainActivity : ComponentActivity() {
             ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             notifPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
-        IllusionService.stop(this)
-        Notifier.cancelService(this)
+        if (IllusionService.enabled(this)) IllusionService.start(this) else Notifier.cancelService(this)
         handleIntent(intent)
 
         setContent {
