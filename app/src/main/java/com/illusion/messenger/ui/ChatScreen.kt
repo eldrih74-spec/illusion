@@ -1180,7 +1180,7 @@ private fun ChatScreenBody(nav: Nav, peerId: String) {
                                         if (Build.VERSION.SDK_INT >= 29) {
                                             ctx.contentResolver.loadThumbnail(uri, android.util.Size(240, 240), null).asImageBitmap()
                                         } else {
-                                            Images.loadSquare(ctx, uri, 240)
+                                            Images.loadSquare(ctx, uri, 240)?.asImageBitmap()
                                         }
                                     }.getOrNull()
                                 }

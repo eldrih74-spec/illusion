@@ -240,7 +240,7 @@ class RelayClient(private val myId: () -> String, private val onIncoming: (Conn)
         if (!ready.await(25, TimeUnit.SECONDS)) { ws.cancel(); throw IOException("relay timeout") }
         err.get()?.let { ws.cancel(); throw IOException("relay $it") }
         if (pipe.closed) throw IOException("relay closed")
-        return Conn(pipe.input, pipe.output, null) { pipe.end(); ws.close(1000, null) }
+        return Conn(pipe.input, pipe.output, null, { pipe.end(); ws.close(1000, null) })
     }
 
     fun dial(peerId: String): Conn =
