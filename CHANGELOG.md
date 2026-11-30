@@ -1,5 +1,8 @@
 # История изменений «Иллюзии»
 
+## 2.5.50
+- 🛠️ Исправлена ошибка компиляции CI версии 2.5.48: объявление `data class ChatItem(...)` в `ChatListScreen.kt` оказалось повреждено при одной из предыдущих правок — пропала открывающая скобка и первые четыре параметра (`id`, `name`, `isGroup`, `verified`), остался только хвост `val disappearSec: Int, val online: Boolean)`. Это вызывало лавину ошибок компиляции (`Data class must have at least one primary constructor parameter`, `Too many arguments for constructor()`, `Unresolved reference 'id'/'name'/'isGroup'/...` по всему файлу). Сигнатура класса восстановлена полностью: `ChatItem(val id: String, val name: String, val isGroup: Boolean, val verified: Boolean, val disappearSec: Int, val online: Boolean)`.
+
 ## 2.5.49
 - 🛠️ Исправлена ошибка компиляции CI версии 2.5.48: при внесении флагманского редизайна импорты `kotlinx.coroutines.delay` (`ChatListScreen.kt`), `kotlinx.coroutines.Dispatchers` (`Common.kt`) и `kotlin.math.PI` (`Glass.kt`) были случайно утеряны (хотя сам код, использующий их, не менялся) — отсюда `Unresolved reference`. Все три импорта восстановлены.
 

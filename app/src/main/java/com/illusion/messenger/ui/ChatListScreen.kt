@@ -69,7 +69,7 @@ import com.illusion.messenger.theme.accentGradientEnd
 import kotlinx.coroutines.delay
 
 
-data class ChatItem
+data class ChatItem(val id: String, val name: String, val isGroup: Boolean, val verified: Boolean,
                     val disappearSec: Int, val online: Boolean)
 
 fun previewOf(m: ChatMessage?, s: Strings): String {
