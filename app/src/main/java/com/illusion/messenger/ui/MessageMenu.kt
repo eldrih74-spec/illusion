@@ -90,6 +90,8 @@ fun SwipeToReply(enabled: Boolean, onReply: () -> Unit, content: @Composable () 
     val scope = rememberCoroutineScope()
     val dx = remember { Animatable(0f) }
     val trigger = with(LocalDensity.current) { 64.dp.toPx() }
+    // Небольшой пружинный "попап" иконки в момент, когда свайп реально взводится (armed) —
+    val armedPop = remember { Animatable(1f) }
     var armed by remember { mutableStateOf(false) }
 
     Box(Modifier.fillMaxWidth().pointerInput(enabled) {
@@ -111,7 +113,12 @@ fun SwipeToReply(enabled: Boolean, onReply: () -> Unit, content: @Composable () 
                 total = (total + ch.positionChange().x).coerceAtMost(0f)
                 ch.consume()
                 val now = -total >= trigger
-                if (now && !armed) haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                if (now && !armed) {
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                        armedPop.snapTo(1.5f); armedPop.animateTo(1f, spring(dampingRatio = 0.35f, stiffness = Spring.StiffnessHigh))
+                    }
+                }
                 armed = now
                 show()
             }
@@ -123,7 +130,7 @@ fun SwipeToReply(enabled: Boolean, onReply: () -> Unit, content: @Composable () 
         val p = (-dx.value / trigger).coerceIn(0f, 1f)
         if (dx.value < -1f) Box(
             Modifier.align(Alignment.CenterEnd).padding(end = 14.dp).size(34.dp)
-                .graphicsLayer { scaleX = 0.4f + 0.6f * p; scaleY = 0.4f + 0.6f * p; alpha = p }
+                .graphicsLayer { scaleX = (0.4f + 0.6f * p) * armedPop.value; scaleY = (0.4f + 0.6f * p) * armedPop.value; alpha = p }
                 .clip(CircleShape).background(Color(t.accent).copy(alpha = if (armed) 0.95f else 0.35f)),
             contentAlignment = Alignment.Center
         ) { Icon(Ic.Reply, null, tint = Color.White, modifier = Modifier.size(18.dp)) }

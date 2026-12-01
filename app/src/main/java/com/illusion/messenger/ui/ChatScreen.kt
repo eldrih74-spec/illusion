@@ -789,6 +789,14 @@ private fun ChatScreenBody(nav: Nav, peerId: String) {
                 }
             }
 
+            // Коллапс шапки: при прокрутке вверх по истории аватар и заголовок
+            // чуть "сжимаются", у самого верха (последнее сообщение) разворачиваются обратно.
+            val collapseT by animateFloatAsState(
+                targetValue = if (listState.firstVisibleItemIndex > 0) 1f
+                    else (listState.firstVisibleItemScrollOffset / 260f).coerceIn(0f, 1f),
+                animationSpec = spring(stiffness = Spring.StiffnessMedium), label = "headerCollapse"
+            )
+
             // 2. Плавающий стеклянный верх чата (шапка + закреплённое сообщение)
             Column(
                 Modifier.align(Alignment.TopCenter).fillMaxWidth().onSizeChanged { topChromePx = it.height }
@@ -825,12 +833,20 @@ private fun ChatScreenBody(nav: Nav, peerId: String) {
                             if (Notifier.isMuted(peerId)) Text("  🔕", color = Color(t.secondary), fontSize = 13.sp)
                         }
                     }) else null,
+                    titleContent = {
+                        Text(peerName + if (peer?.verified == true) " \u2714" else "", color = Color(t.text),
+                            fontSize = (19f - collapseT * 3f).sp, fontWeight = FontWeight.SemiBold,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                    },
                     leading = {
                         // Упрощённый аналог shared-element перехода: аватар "вырастает" из
                         // небольшого масштаба с проявлением при первом появлении экрана чата.
                         val enter = remember(peerId) { Animatable(0.4f) }
                         LaunchedEffect(peerId) { enter.animateTo(1f, spring(dampingRatio = 0.62f, stiffness = Spring.StiffnessMedium)) }
-                        Box(Modifier.graphicsLayer { scaleX = enter.value; scaleY = enter.value; alpha = enter.value.coerceIn(0f, 1f) }
+                        Box(Modifier.graphicsLayer {
+                            val s = enter.value * (1f - collapseT * 0.22f)
+                            scaleX = s; scaleY = s; alpha = enter.value.coerceIn(0f, 1f)
+                        }
                             .clickable { if (isGroup) nav.go(Screen.GroupInfo(peerId)) else nav.go(Screen.UserProfile(peerId)) }) {
                             Avatar(peerName, peerId, 38.dp)
                         }
@@ -895,8 +911,17 @@ private fun ChatScreenBody(nav: Nav, peerId: String) {
                         }
                     }
                 )
-                if (pinned.isNotEmpty() && !searchMode) {
-                    val shown = pinIndex.coerceIn(0, pinned.lastIndex)
+                // Панель закреплённого сообщения выезжает сверху с лёгким отскоком, а не появляется мгновенно.
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = pinned.isNotEmpty() && !searchMode,
+                    enter = fadeIn(tween(200)) + slideInVertically(
+                        animationSpec = spring(dampingRatio = 0.55f, stiffness = Spring.StiffnessMediumLow)
+                    ) { -it },
+                    exit = fadeOut(tween(150)) + slideOutVertically(tween(180)) { -it }
+                ) {
+                    // Защита: во время анимации исчезновения pinned уже может стать пустым.
+                    if (pinned.isNotEmpty()) {
+                    val shown = pinIndex.coerceIn(0, pinned.lastIndex.coerceAtLeast(0))
                     PinnedBar(pinned, shown, preview = { node.preview(it, s) },
                         glass = null,
                         glassLook = true,
@@ -907,6 +932,7 @@ private fun ChatScreenBody(nav: Nav, peerId: String) {
                         },
                         onList = { showPinList = true },
                         onUnpin = { node.pin(peerId, pinned[shown].id, on = false, forAll = true) })
+                    }
                 }
                 if (keyWarning != null) Surface(color = Color(0xFFB71C1C)) {
                     Column(Modifier.fillMaxWidth().padding(12.dp)) {
@@ -1040,6 +1066,14 @@ private fun ChatScreenBody(nav: Nav, peerId: String) {
                                 }
                                 // Правая кнопка. Микрофон остаётся тем же элементом всю запись — иначе жест оборвётся
                                 when {
+                                val sendActive = !recording && editing == null && text.text.isNotBlank()
+                                // Морф иконки: отправка "влетает" с поворотом и масштабом, а не мгновенно
+                                // подменяет микрофон — лёгкое ощущение превращения одной кнопки в другую.
+                                val morph = remember { Animatable(0f) }
+                                LaunchedEffect(sendActive) {
+                                    morph.snapTo(0f)
+                                    morph.animateTo(1f, spring(dampingRatio = 0.55f, stiffness = Spring.StiffnessMedium))
+                                }
                                     recLocked -> Box(
                                         Modifier.padding(4.dp).size(42.dp).clip(CircleShape)
                                             .background(Brush.linearGradient(listOf(Color(t.accent), Color(t.primary))))
@@ -1049,13 +1083,20 @@ private fun ChatScreenBody(nav: Nav, peerId: String) {
                                     recording || (text.text.isBlank() && editing == null) -> Box(
                                         Modifier.size(48.dp).onGloballyPositioned { micCenter = it.boundsInRoot().center }.then(micGesture),
                                         contentAlignment = Alignment.Center
-                                    ) { Icon(Ic.Mic, s["voice_hold"], tint = if (recording) Color.Transparent else Color(t.secondary)) }
+                                    ) { Icon(Ic.Mic, s["voice_hold"], tint = if (recording) Color.Transparent else Color(t.secondary),
+                                        modifier = Modifier.graphicsLayer {
+                                            scaleX = 0.5f + 0.5f * morph.value; scaleY = 0.5f + 0.5f * morph.value
+                                            rotationZ = (1f - morph.value) * -25f
+                                        }) }
                                     else -> Box(
                                         Modifier.padding(end = 4.dp).size(40.dp).clip(CircleShape)
                                             .background(Brush.linearGradient(listOf(Color(t.accent), Color(t.primary))))
                                             .clickable { haptic.performHapticFeedback(HapticFeedbackType.LongPress); sendText() },
                                         contentAlignment = Alignment.Center
-                                    ) { Icon(Ic.Send, s["send"], tint = Color.White, modifier = Modifier.size(20.dp)) }
+                                    ) { Icon(Ic.Send, s["send"], tint = Color.White, modifier = Modifier.size(20.dp).graphicsLayer {
+                                        scaleX = 0.5f + 0.5f * morph.value; scaleY = 0.5f + 0.5f * morph.value
+                                        rotationZ = (1f - morph.value) * 25f
+                                    }) }
                                 }
                             }
                         }
@@ -1480,6 +1521,8 @@ fun MessageBubble(m: ChatMessage, nameOf: (ChatMessage) -> String, showSender: B
     val t = LocalAppTheme.current
     val ctx = LocalContext.current
     val store = IllusionApp.instance.store
+    val node = IllusionApp.instance.node
+    var likeBurst by remember(m.id) { mutableStateOf(0) }
     val align = if (m.outgoing) Alignment.End else Alignment.Start
     val topCorner = if (groupedAbove) 6.dp else 18.dp
     val tailCorner = if (groupedBelow) 6.dp else 4.dp
@@ -1512,7 +1555,11 @@ fun MessageBubble(m: ChatMessage, nameOf: (ChatMessage) -> String, showSender: B
     }
     val mod = Modifier.widthIn(max = 300.dp)
         .onGloballyPositioned { bubbleRect = it.boundsInRoot() }
-        .combinedClickable(onClick = click, onLongClick = onLongPress ?: openMenuWithHaptic)
+        .combinedClickable(onClick = click, onLongClick = onLongPress ?: openMenuWithHaptic,
+            onDoubleClick = if (m.kind == MsgKind.PHOTO) ({
+                node.react(m.peerId, m.id, if (m.reactions[store.myId] == "\u2764\ufe0f") null else "\u2764\ufe0f")
+                likeBurst++
+            }) else null)
     val s = LocalStrings.current
 
     if (m.kind == MsgKind.CALL) {
@@ -1594,10 +1641,24 @@ fun MessageBubble(m: ChatMessage, nameOf: (ChatMessage) -> String, showSender: B
                                     value = withContext(Dispatchers.IO) { file?.let { Images.load(it, 1024) } }
                                 }
                                 val loaded = img
-                                if (loaded != null) Image(loaded, null,
-                                    Modifier.widthIn(max = 280.dp).heightIn(max = 340.dp).clip(RoundedCornerShape(12.dp)),
-                                    contentScale = ContentScale.Fit)
-                                else ShimmerBox(Modifier.width(220.dp).height(220.dp))
+                                Box(contentAlignment = Alignment.Center) {
+                                    if (loaded != null) Image(loaded, null,
+                                        Modifier.widthIn(max = 280.dp).heightIn(max = 340.dp).clip(RoundedCornerShape(12.dp)),
+                                        contentScale = ContentScale.Fit)
+                                    else ShimmerBox(Modifier.width(220.dp).height(220.dp))
+                                    // Двойной тап по фото: увеличивающееся и тающее сердечко, как в Instagram.
+                                    if (likeBurst > 0) {
+                                        val burstScale = remember(likeBurst) { Animatable(0.3f) }
+                                        val burstAlpha = remember(likeBurst) { Animatable(1f) }
+                                        LaunchedEffect(likeBurst) {
+                                            launch { burstScale.animateTo(1.25f, spring(dampingRatio = 0.5f, stiffness = Spring.StiffnessMedium)) }
+                                            delay(260); burstAlpha.animateTo(0f, tween(260))
+                                        }
+                                        Text("\u2764\ufe0f", fontSize = 64.sp, modifier = Modifier.graphicsLayer {
+                                            scaleX = burstScale.value; scaleY = burstScale.value; alpha = burstAlpha.value
+                                        })
+                                    }
+                                }
                             }
                             MsgKind.FILE -> Box(Modifier.align(Alignment.Start)) { FileBubbleContent(file, m.fileName) }
                             else -> file?.let { VoiceBubble(it) }

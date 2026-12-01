@@ -16,6 +16,13 @@ import androidx.compose.material3.Surface
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.foundation.Canvas
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.FastOutSlowInEasing
 import com.illusion.messenger.backup.Backup
 import com.illusion.messenger.data.Avatars
 import com.illusion.messenger.media.Images
@@ -625,6 +632,16 @@ fun ThemesScreen(nav: Nav) {
     val t = LocalAppTheme.current
     val ctx = LocalContext.current
 
+    // Радиальное растворение от точки нажатия при смене темы: расширяющийся круг
+    // нового акцентного цвета от карточки, на которую нажали, с затуханием.
+    val itemCenters = remember { mutableStateMapOf<String, Offset>() }
+    var rootOffset by remember { mutableStateOf(Offset.Zero) }
+    var revealCenter by remember { mutableStateOf<Offset?>(null) }
+    var revealColor by remember { mutableStateOf(Color.Transparent) }
+    val revealProgress = remember { Animatable(0f) }
+    val themeRevealScope = rememberCoroutineScope()
+
+    Box(Modifier.fillMaxSize().onGloballyPositioned { rootOffset = it.boundsInRoot().topLeft }) {
     Column(Modifier.fillMaxSize()) {
         TgTopBar(s["themes"], onBack = { nav.back() }, actions = {
             IconButton(onClick = {
@@ -640,17 +657,30 @@ fun ThemesScreen(nav: Nav) {
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             gridItems(tm.themes.distinctBy { it.id }, key = { it.id }) { th ->
+                Box(Modifier.onGloballyPositioned { itemCenters[th.id] = it.boundsInRoot().center }) {
                 ThemeCard(
                     th = th,
                     selected = tm.currentId == th.id,
                     // Превью всегда показывает свою анимацию (как в Telegram), независимо от того, активна ли эта
                     // праздничная тема по дате и выбрана ли она сейчас — иначе в обычный день все карточки стоят на месте.
                     seasonal = SeasonalThemes.all.firstOrNull { it.theme.id == th.id },
-                    onSelect = { tm.select(th.id) },
+                    onSelect = {
+                        tm.select(th.id)
+                        itemCenters[th.id]?.let { c ->
+                            revealColor = Color(th.accent)
+                            revealCenter = c - rootOffset
+                            themeRevealScope.launch {
+                                revealProgress.snapTo(0f)
+                                revealProgress.animateTo(1f, tween(600, easing = FastOutSlowInEasing))
+                                revealCenter = null
+                            }
+                        }
+                    },
                     onCopy = { copyToClipboard(ctx, tm.export(th)); toast(ctx, s["copied"]) },
                     onEdit = if (!th.builtIn) ({ nav.go(Screen.ThemeEdit(th.id)) }) else null,
                     onDelete = if (!th.builtIn) ({ tm.delete(th.id) }) else null
                 )
+                }
             }
             item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(2) }) {
                 Button(onClick = {
@@ -661,6 +691,13 @@ fun ThemesScreen(nav: Nav) {
                 }, modifier = Modifier.fillMaxWidth().padding(16.dp)) { Text("+ " + s["new_theme"]) }
             }
         }
+    }
+    revealCenter?.let { center ->
+        Canvas(Modifier.fillMaxSize()) {
+            val maxR = kotlin.math.max(size.width, size.height) * 1.15f
+            drawCircle(color = revealColor, radius = revealProgress.value * maxR, center = center, alpha = (1f - revealProgress.value) * 0.5f)
+        }
+    }
     }
 }
 

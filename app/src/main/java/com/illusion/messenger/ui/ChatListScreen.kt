@@ -1,5 +1,11 @@
 package com.illusion.messenger.ui
 
+
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+
 import androidx.compose.foundation.layout.size
 import com.illusion.messenger.notify.Notifier
 import com.illusion.messenger.ui.icons.Ic
@@ -21,6 +27,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -253,11 +260,15 @@ fun ChatListScreen(nav: Nav) {
                                 SwipeToDismissBoxValue.EndToStart -> Ic.Delete
                                 else -> null
                             }
+                            // Иконка увеличивается по мере свайпа (резинка), с небольшим "перехлёстом"
+                            // у самого порога подтверждения — вместо статичного размера.
+                            val iconScale = 0.55f + 0.7f * dismissState.progress.coerceIn(0f, 1f)
                             Box(
                                 Modifier.fillMaxSize().background(bg).padding(horizontal = 20.dp),
                                 contentAlignment = align
                             ) {
-                                if (icon != null) Icon(icon, null, tint = Color.White, modifier = Modifier.size(22.dp))
+                                if (icon != null) Icon(icon, null, tint = Color.White,
+                                    modifier = Modifier.size(22.dp).graphicsLayer { scaleX = iconScale; scaleY = iconScale })
                             }
                         }
                     ) {
@@ -297,7 +308,16 @@ fun ChatListScreen(nav: Nav) {
                                         Modifier.clip(CircleShape)
                                             .background(if (muted) Brush.linearGradient(listOf(Color(t.secondary), Color(t.secondary))) else Brush.linearGradient(listOf(Color(t.accent), Color(t.accentGradientEnd()))))
                                             .padding(horizontal = 7.dp, vertical = 2.dp)
-                                    ) { Text("$unread", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold) }
+                                    ) {
+                                        // Число непрочитанных плавно "прокручивается" при изменении, а не меняется мгновенно.
+                                        AnimatedContent(
+                                            targetState = unread,
+                                            transitionSpec = {
+                                                (slideInVertically { h -> if (targetState > initialState) h else -h } + androidx.compose.animation.fadeIn()) togetherWith
+                                                    (slideOutVertically { h -> if (targetState > initialState) -h else h } + androidx.compose.animation.fadeOut())
+                                            }, label = "unreadCount"
+                                        ) { n -> Text("$n", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold) }
+                                    }
                                 }
                             }
                         }
