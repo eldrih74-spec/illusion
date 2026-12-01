@@ -190,7 +190,7 @@ class ThemeManager(context: Context) {
     /** Подбирать ли акцентный цвет чата по фото собеседника/группы вместо фиксированной темы. */
     var dynamicAccentEnabled by mutableStateOf(prefs.getBoolean("dyn_accent", true))
         private set
-    fun setDynamicAccentEnabled(v: Boolean) { dynamicAccentEnabled = v; prefs.edit().putBoolean("dyn_accent", v).apply() }
+    fun updateDynamicAccentEnabled(v: Boolean) { dynamicAccentEnabled = v; prefs.edit().putBoolean("dyn_accent", v).apply() }
     private val dynamicAccentCache = mutableMapOf<String, Int?>()
     /** Акцентный цвет, усреднённый и насыщенный из фото чата — null, если фото нет или функция
      *  выключена. Кэшируется в памяти по id (сбрасывается при смене чата, не переживает перезапуск). */

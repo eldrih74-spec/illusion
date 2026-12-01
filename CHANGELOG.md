@@ -1,5 +1,8 @@
 # История изменений «Иллюзии»
 
+## 2.5.69
+- 🛠 Исправлена ошибка компиляции CI версии 2.5.67 в `ThemeManager.kt`: свойство `dynamicAccentEnabled` и функция `setDynamicAccentEnabled(v)` порождали одинаковую JVM-сигнатуру (`Platform declaration clash`) — тот же класс конфликта, из-за которого другие сеттеры в файле (`foldersEnabled`/`favoritesPinned`) давно названы через `update...`, а не `set...`. Сеттер переименован в `updateDynamicAccentEnabled(v)`, вызов в `SettingsScreens.kt` обновлён.
+
 ## 2.5.68
 - 🛠 Исправлена ошибка компиляции CI версии 2.5.67 в `ChatScreen.kt`:
   - Дублирующийся импорт `androidx.compose.ui.geometry.CornerRadius` (уже был импортирован ранее в том же файле) делал имя неоднозначным (`Conflicting import`) — лишняя строка удалена.
