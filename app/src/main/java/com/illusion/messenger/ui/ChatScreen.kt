@@ -1062,6 +1062,19 @@ private fun ChatScreenBody(nav: Nav, peerId: String) {
                     onManageStickers = { nav.go(Screen.StickerManager) }
                 )
             }
+
+            // Стрелка «в конец чата»: видна, только когда прокрутили вверх от самого
+            // свежего сообщения (reverseLayout = true, поэтому «конец» — это индекс 0).
+            AnimatedVisibility(
+                visible = listState.firstVisibleItemIndex > 0,
+                enter = fadeIn() + scaleIn(initialScale = 0.6f),
+                exit = fadeOut(),
+                modifier = Modifier.align(Alignment.BottomEnd).padding(end = 14.dp, bottom = bottomInset + 14.dp)
+            ) {
+                GlassFab(null, Icons.Filled.KeyboardArrowDown, Modifier.size(42.dp)) {
+                    scope.launch { listState.animateScrollToItem(0) }
+                }
+            }
         }
 
         // Стеклянное меню сообщения поверх размытого чата
