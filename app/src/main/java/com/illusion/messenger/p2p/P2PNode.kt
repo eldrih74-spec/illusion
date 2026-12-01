@@ -587,6 +587,27 @@ class P2PNode(private val context: Context, private val store: Store, private va
             val f = store.media(name)
             if (f.exists()) { o.put("media", b64(f.readBytes())); o.put("ext", name.substringAfterLast('.', "bin")) }
         }
+        // Если отправляемый стикер — из одного из НАШИХ наборов, прикладываем остальные стикеры
+        // того же набора (имя + файлы), чтобы собеседник мог добавить себе весь набор, а не
+        // только этот один стикер. Ограничиваем количество и суммарный размер, чтобы не раздувать
+        // сообщение до неприличных размеров.
+        if (m.kind == MsgKind.STICKER && m.file != null) {
+            val pack = store.packs.firstOrNull { pk -> pk.stickers.any { it.file == m.file } }
+            if (pack != null) {
+                val siblings = pack.stickers.map { it.file }.filter { it != m.file }.distinct().take(29)
+                val items = JSONArray()
+                var total = 0L
+                for (file in siblings) {
+                    val sf = store.media(file)
+                    if (!sf.exists()) continue
+                    val bytes = sf.readBytes()
+                    if (bytes.size > MAX_MEDIA || total + bytes.size > 6L * 1024 * 1024) continue
+                    total += bytes.size
+                    items.put(JSONObject().put("ext", file.substringAfterLast('.', "bin")).put("data", b64(bytes)))
+                }
+                if (items.length() > 0) o.put("pack", JSONObject().put("name", pack.name).put("items", items))
+            }
+        }
         if (m.kind == MsgKind.TEXT) {
             val em = JSONObject()
             val mine = store.emojisSnapshot()
@@ -1015,6 +1036,23 @@ class P2PNode(private val context: Context, private val store: Store, private va
                         emptyMap(), false, if (ttl > 0 && gid.isNotEmpty()) now + ttl * 1000L else 0L,
                         if (gid.isNotEmpty()) author else null, relayTo, sig, ttl, fwdFrom = fwd)
                     store.addMessage(msg)
+                    // Если к стикеру приложен весь набор отправителя — сохраняем остальные стикеры
+                    // на диск и запоминаем их (только в памяти, не переживает перезапуск) за id этого
+                    // сообщения, чтобы при тапе можно было предложить добавить сразу весь набор,
+                    // а не только этот один стикер.
+                    if (kind == MsgKind.STICKER && file != null) {
+                        m.optJSONObject("pack")?.let { pk ->
+                            val name = pk.optString("name").ifBlank { "?" }
+                            val items = pk.optJSONArray("items")
+                            val siblings = if (items != null) (0 until minOf(items.length(), 29)).mapNotNull { i ->
+                                val it0 = items.optJSONObject(i) ?: return@mapNotNull null
+                                val ext = it0.optString("ext", "bin").filter { c -> c.isLetterOrDigit() }.take(8)
+                                val bytes = tryUnb64(it0.optString("data"))?.takeIf { b -> b.size <= MAX_MEDIA } ?: return@mapNotNull null
+                                store.saveMedia(bytes, ext)
+                            } else emptyList()
+                            if (siblings.isNotEmpty()) store.cacheReceivedPack(id, name, listOf(file) + siblings)
+                        }
+                    }
                     store.ui {
                         relayTo.forEach { target -> io.execute { deliverGroupTo(id, target) } }
                         store.typing.remove(cid)

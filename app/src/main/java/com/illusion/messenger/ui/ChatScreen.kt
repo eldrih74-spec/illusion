@@ -682,7 +682,8 @@ private fun ChatScreenBody(nav: Nav, peerId: String) {
                                         groupedAbove = groupedAbove, groupedBelow = groupedBelow,
                                         onMenu = { row, bubble -> menuRow = row; menuBubble = bubble; menuFor = m },
                                         onOpenPhoto = { f, sec -> viewer = f; viewerSecure = sec },
-                                        onLongPress = if (quickSelect) ({ haptic.performHapticFeedback(HapticFeedbackType.LongPress); if (!isSel) selected.add(m.id) }) else null)
+                                        onLongPress = if (quickSelect) ({ haptic.performHapticFeedback(HapticFeedbackType.LongPress); if (!isSel) selected.add(m.id) }) else null,
+                                        onJumpToReply = { id -> jumpTo(id) })
                                 }
                                 // В режиме выделения любое нажатие по строке — отметить / снять отметку
                                 if (selecting) Box(Modifier.matchParentSize().pointerInput(m.id) {
@@ -1317,12 +1318,15 @@ private fun ChatScreenBody(nav: Nav, peerId: String) {
 }
 
 @Composable
-private fun ReplyQuote(replyId: String, nameOf: (ChatMessage) -> String) {
+private fun ReplyQuote(replyId: String, nameOf: (ChatMessage) -> String, onJump: (String) -> Unit = {}) {
     val t = LocalAppTheme.current
     val s = LocalStrings.current
     val app = IllusionApp.instance
     val orig = app.store.message(replyId)
-    Row(Modifier.padding(bottom = 4.dp).clip(RoundedCornerShape(6.dp)).background(Color(t.accent).copy(alpha = 0.12f))) {
+    // Тап по цитате переносит к оригинальному сообщению в чате (как по закреплённому/результату поиска).
+    // Если оригинал удалён — переход бессмысленен, строка остаётся некликабельной.
+    Row(Modifier.padding(bottom = 4.dp).clip(RoundedCornerShape(6.dp)).background(Color(t.accent).copy(alpha = 0.12f))
+        .let { if (orig != null) it.clickable { onJump(replyId) } else it }) {
         Box(Modifier.width(3.dp).height(38.dp).background(Color(t.accent)))
         Column(Modifier.padding(horizontal = 8.dp, vertical = 3.dp)) {
             Text(if (orig == null) "—" else nameOf(orig),
@@ -1366,7 +1370,8 @@ private fun Reactions(m: ChatMessage) {
 @Composable
 fun MessageBubble(m: ChatMessage, nameOf: (ChatMessage) -> String, showSender: Boolean,
                   groupedAbove: Boolean = false, groupedBelow: Boolean = false,
-                  onMenu: (row: Rect, bubble: Rect) -> Unit, onOpenPhoto: (File, Boolean) -> Unit, onLongPress: (() -> Unit)? = null) {
+                  onMenu: (row: Rect, bubble: Rect) -> Unit, onOpenPhoto: (File, Boolean) -> Unit, onLongPress: (() -> Unit)? = null,
+                  onJumpToReply: (String) -> Unit = {}) {
     val t = LocalAppTheme.current
     val ctx = LocalContext.current
     val store = IllusionApp.instance.store
@@ -1380,7 +1385,7 @@ fun MessageBubble(m: ChatMessage, nameOf: (ChatMessage) -> String, showSender: B
     var showFile by remember(m.id) { mutableStateOf(false) }
     if (showFile && file != null) FileViewer(file, m.fileName, secure = m.expiresAt > 0) { showFile = false }
     var showStickerPack by remember(m.id) { mutableStateOf(false) }
-    if (showStickerPack && m.file != null) StickerPackDialog(m.file, m.peerId) { showStickerPack = false }
+    if (showStickerPack && m.file != null) StickerPackDialog(m.file, m.peerId, m.id) { showStickerPack = false }
     // Где на экране строка и сам «пузырь» — по ним стеклянное меню встаёт ровно на место сообщения
     var rowRect by remember { mutableStateOf(Rect.Zero) }
     var bubbleRect by remember { mutableStateOf(Rect.Zero) }
@@ -1436,21 +1441,21 @@ fun MessageBubble(m: ChatMessage, nameOf: (ChatMessage) -> String, showSender: B
     ) {
         if (bigEmoji != null) Column(mod, horizontalAlignment = align) {
             senderLabel()
-            m.replyTo?.let { ReplyQuote(it, nameOf) }
+            m.replyTo?.let { ReplyQuote(it, nameOf, onJumpToReply) }
             BigEmojiRow(bigEmoji)
             Reactions(m)
             MetaRow(m, pill = true)
         } else when (m.kind) {
             MsgKind.STICKER -> Column(mod, horizontalAlignment = align) {
                 senderLabel()
-                m.replyTo?.let { ReplyQuote(it, nameOf) }
+                m.replyTo?.let { ReplyQuote(it, nameOf, onJumpToReply) }
                 if (file != null) StickerImage(file, Modifier.size(170.dp)) else Text("🖼", fontSize = 64.sp)
                 Reactions(m)
                 MetaRow(m, pill = true)
             }
             MsgKind.VIDEO -> Column(mod, horizontalAlignment = align) {
                 senderLabel()
-                m.replyTo?.let { ReplyQuote(it, nameOf) }
+                m.replyTo?.let { ReplyQuote(it, nameOf, onJumpToReply) }
                 file?.let { VideoCircle(it) }
                 Reactions(m)
                 MetaRow(m, pill = true)
@@ -1463,7 +1468,7 @@ fun MessageBubble(m: ChatMessage, nameOf: (ChatMessage) -> String, showSender: B
                     Column(Modifier.padding(horizontal = if (m.kind == MsgKind.PHOTO) 4.dp else 10.dp, vertical = if (m.kind == MsgKind.PHOTO) 4.dp else 6.dp),
                         horizontalAlignment = Alignment.End) {
                         Box(Modifier.align(Alignment.Start).padding(horizontal = if (m.kind == MsgKind.PHOTO) 6.dp else 0.dp)) { senderLabel() }
-                        m.replyTo?.let { Box(Modifier.align(Alignment.Start)) { ReplyQuote(it, nameOf) } }
+                        m.replyTo?.let { Box(Modifier.align(Alignment.Start)) { ReplyQuote(it, nameOf, onJumpToReply) } }
                         when (m.kind) {
                             MsgKind.TEXT -> Column(Modifier.align(Alignment.Start)) {
                                 EmojiText(m.text, Color(t.text))
@@ -1763,7 +1768,9 @@ fun VideoCircle(file: File) {
  *  у вас нет (типичный случай для полученного от собеседника), показывает крупный превью и позволяет
  *  добавить его в один из своих наборов (или создать новый) — без обязательного долгого нажатия. */
 @Composable
-fun StickerPackDialog(file: String, chatId: String, onDismiss: () -> Unit) {
+fun StickerPackDialog(file: String, chatId: String, messageId: String, onDismiss: () -> Unit) {
+    // Набор, присланный вместе с этим сообщением целиком (если отправитель прислал его как набор, не один стикер).
+    val received = store.receivedPacks[messageId]
     val store = IllusionApp.instance.store
     val node = IllusionApp.instance.node
     val t = LocalAppTheme.current
@@ -1782,6 +1789,28 @@ fun StickerPackDialog(file: String, chatId: String, onDismiss: () -> Unit) {
                             Box(Modifier.size(70.dp).clickable { node.send(chatId, MsgKind.STICKER, "", st.file); onDismiss() }.padding(4.dp)) {
                                 StickerImage(store.media(st.file), Modifier.fillMaxSize(), 200)
                             }
+                        }
+                    }
+                } else if (received != null) {
+                    // Отправитель прислал этот стикер вместе с остальными стикерами того же набора —
+                    // показываем их все и позволяем добавить сразу весь набор, а не один стикер.
+                    Text(received.name, fontWeight = FontWeight.Bold, fontSize = 16.sp, color = Color(t.text))
+                    Spacer(Modifier.height(10.dp))
+                    LazyVerticalGrid(GridCells.Fixed(4), modifier = Modifier.heightIn(max = 280.dp)) {
+                        gridItems(received.files.distinct(), key = { it }) { f ->
+                            Box(Modifier.size(70.dp).padding(4.dp)) { StickerImage(store.media(f), Modifier.fillMaxSize(), 200) }
+                        }
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    val addWholeLabel = s["add_to_pack"] + " (" + received.files.size + ")"
+                    if (!picking) {
+                        Button(onClick = { picking = true }, modifier = Modifier.align(Alignment.CenterHorizontally)) { Text(addWholeLabel) }
+                    } else if (store.packs.isEmpty()) {
+                        TextButton(onClick = { val id = store.createPack(received.name); store.addReceivedPackToPack(received.files, id); onDismiss() }) { Text("+ " + s["new_pack"]) }
+                    } else {
+                        Column {
+                            store.packs.forEach { p -> TextButton(onClick = { store.addReceivedPackToPack(received.files, p.id); toast(ctx, s["sticker_saved"]); onDismiss() }) { Text(p.name) } }
+                            TextButton(onClick = { val id = store.createPack(received.name); store.addReceivedPackToPack(received.files, id); onDismiss() }) { Text("+ " + s["new_pack"]) }
                         }
                     }
                 } else {

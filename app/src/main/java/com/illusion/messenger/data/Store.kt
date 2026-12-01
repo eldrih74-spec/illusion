@@ -42,6 +42,10 @@ class Store(context: Context) {
     val messages = mutableStateListOf<ChatMessage>()
     val emojis = mutableStateListOf<CustomEmoji>()
     val packs = mutableStateListOf<StickerPack>()
+    /** Весь набор стикеров, присланный вместе с сообщением (чтобы предложить добавить сразу
+     *  весь набор, а не один стикер) — msgId -> (имя набора, файлы). Только в памяти, не
+     *  сохраняется на диск: переживает только текущий запуск приложения. */
+    val receivedPacks = mutableStateMapOf<String, ReceivedStickerPack>()
     val online = mutableStateMapOf<String, Boolean>()
     val unread = mutableStateMapOf<String, Int>()
     val typing = mutableStateMapOf<String, Long>()          // chatId -> когда пришло «печатает»
@@ -517,6 +521,23 @@ class Store(context: Context) {
             packs[i] = packs[i].copy(stickers = packs[i].stickers + Sticker(UUID.randomUUID().toString(), copy))
             save()
         }
+    }
+    /** Запоминает весь набор, присланный вместе со стикерным сообщением (только в памяти).
+     *  Файлы уже сохранены на диск к этому моменту — тут только группировка для UI. */
+    fun cacheReceivedPack(msgId: String, name: String, files: List<String>) {
+        receivedPacks[msgId] = ReceivedStickerPack(name, files)
+    }
+    /** Добавляет СРАЗУ ВЕСЬ присланный набор (не один стикер) в выбранный существующий набор. */
+    fun addReceivedPackToPack(files: List<String>, packId: String) = ui {
+        val i = packs.indexOfFirst { it.id == packId }
+        if (i < 0) return@ui
+        val added = files.mapNotNull { f ->
+            val src = media(f)
+            if (!src.exists()) return@mapNotNull null
+            val copy = saveMedia(src.readBytes(), f.substringAfterLast('.', "webp"))
+            Sticker(UUID.randomUUID().toString(), copy)
+        }
+        if (added.isNotEmpty()) { packs[i] = packs[i].copy(stickers = packs[i].stickers + added); save() }
     }
 
     // ---------- «Хлам»: избранные эмодзи и стикеры под рукой ----------
