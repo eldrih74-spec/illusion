@@ -172,16 +172,20 @@ fun FileBubbleContent(file: File?, name: String?) {
             }
             kind == FileKind.AUDIO -> VoiceBubble(file)
         }
-        if (kind != FileKind.AUDIO || file == null) Spacer(Modifier.height(6.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(42.dp).clip(RoundedCornerShape(12.dp)).background(kindColor(kind, t.accent)), contentAlignment = Alignment.Center) {
-                if (ext.isNotEmpty()) Text(ext, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                else Icon(Ic.InsertDriveFile, null, tint = Color.White)
-            }
-            Spacer(Modifier.width(10.dp))
-            Column {
-                Text(name ?: "file", color = Color(t.text), fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                Text(size, color = Color(t.secondary), fontSize = 12.sp)
+        // Видео уже само себя показывает (превью с длительностью) — название файла под ним
+        // избыточно и просто занимает место, в отличие от файлов других типов без превью контента.
+        if (kind != FileKind.VIDEO) {
+            if (kind != FileKind.AUDIO || file == null) Spacer(Modifier.height(6.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(42.dp).clip(RoundedCornerShape(12.dp)).background(kindColor(kind, t.accent)), contentAlignment = Alignment.Center) {
+                    if (ext.isNotEmpty()) Text(ext, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    else Icon(Ic.InsertDriveFile, null, tint = Color.White)
+                }
+                Spacer(Modifier.width(10.dp))
+                Column {
+                    Text(name ?: "file", color = Color(t.text), fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(size, color = Color(t.secondary), fontSize = 12.sp)
+                }
             }
         }
     }

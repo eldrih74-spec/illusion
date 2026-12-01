@@ -506,6 +506,18 @@ class Store(context: Context) {
         packs[i] = packs[i].copy(stickers = packs[i].stickers + Sticker(UUID.randomUUID().toString(), copy))
         save()
     }
+    /** Добавляет уже полученный стикер (из чата) в выбранный пользователем существующий набор
+     *  (в отличие от saveReceivedSticker, которая всегда кладёт в набор с фиксированным именем). */
+    fun addReceivedStickerToPack(file: String, packId: String) = ui {
+        val src = media(file)
+        if (!src.exists()) return@ui
+        val copy = saveMedia(src.readBytes(), file.substringAfterLast('.', "webp"))
+        val i = packs.indexOfFirst { it.id == packId }
+        if (i >= 0) {
+            packs[i] = packs[i].copy(stickers = packs[i].stickers + Sticker(UUID.randomUUID().toString(), copy))
+            save()
+        }
+    }
 
     // ---------- «Хлам»: избранные эмодзи и стикеры под рукой ----------
     // favoriteEmoji хранит то же, что вставляется в текст: литеральный символ для обычных,

@@ -57,6 +57,8 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
@@ -522,13 +524,18 @@ private fun ChatScreenBody(nav: Nav, peerId: String) {
         }
     }
 
-    val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        if (uri != null) sendPhotoUri(uri)
+    // Несколько фото выбираются и отправляются одно за другим, как и один.
+    val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(20)) { uris ->
+        uris.forEach { sendPhotoUri(it) }
     }
     // Файл сначала копируется во временную папку и показывается в предпросмотре; отправляется по кнопке
     var pendingFile by remember { mutableStateOf<Pair<File, String>?>(null) }
-    val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
-        if (uri != null) scope.launch {
+    // Когда выбрано сразу несколько файлов, они дожидаются своей очереди здесь — диалог отправки
+    // (с выбором таймера исчезновения) показывается по одному, следующий подхватывается автоматически,
+    // как только текущий файл отправлен или отменён.
+    var pendingFileQueue by remember { mutableStateOf<List<android.net.Uri>>(emptyList()) }
+    fun stageFile(uri: android.net.Uri) {
+        scope.launch {
             val staged = withContext(Dispatchers.IO) {
                 val display = (Images.displayName(ctx, uri) ?: "file").replace('/', '_').replace('\\', '_').take(120)
                 val bytes = Images.readLimited(ctx, uri, P2PNode.MAX_MEDIA) ?: return@withContext null
@@ -537,6 +544,16 @@ private fun ChatScreenBody(nav: Nav, peerId: String) {
             }
             if (staged == null) toast(ctx, s["file_too_large"]) else pendingFile = staged
         }
+    }
+    LaunchedEffect(pendingFile, pendingFileQueue) {
+        if (pendingFile == null && pendingFileQueue.isNotEmpty()) {
+            val next = pendingFileQueue.first()
+            pendingFileQueue = pendingFileQueue.drop(1)
+            stageFile(next)
+        }
+    }
+    val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        if (uris.isNotEmpty()) pendingFileQueue = pendingFileQueue + uris
     }
     pendingFile?.let { (f, display) ->
         SendFileDialog(f, display, initialTtlSec = group?.disappearSec ?: peer?.disappearSec ?: 0,
@@ -908,7 +925,12 @@ private fun ChatScreenBody(nav: Nav, peerId: String) {
                                             maxLines = 5,
                                             // Новое сообщение и каждое предложение — с заглавной буквы
                                             keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
-                                            modifier = Modifier.weight(1f),
+                                            modifier = Modifier.weight(1f)
+                                                // Нажатие в поле ввода для написания сообщения убирает панель
+                                                // смайликов/стикеров — как при открытии клавиатуры тапом по тексту.
+                                                .onFocusChanged { fs ->
+                                                    if (fs.isFocused && panel) panel = false
+                                                },
                                             colors = TextFieldDefaults.colors(
                                                 focusedContainerColor = Color.Transparent, unfocusedContainerColor = Color.Transparent,
                                                 focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent,
@@ -1237,7 +1259,7 @@ private fun ChatScreenBody(nav: Nav, peerId: String) {
                         },
                         Triple(Ic.InsertDriveFile, s["file"], Color(0xFF5C6BC0)) to {
                             attachMenu = false
-                            filePicker.launch("*/*")
+                            filePicker.launch(arrayOf("*/*"))
                         },
                         Triple(Ic.Videocam, s["camera"], Color(0xFFEF5350)) to {
                             attachMenu = false
@@ -1349,6 +1371,8 @@ fun MessageBubble(m: ChatMessage, nameOf: (ChatMessage) -> String, showSender: B
     val file = m.file?.let { store.media(it) }
     var showFile by remember(m.id) { mutableStateOf(false) }
     if (showFile && file != null) FileViewer(file, m.fileName, secure = m.expiresAt > 0) { showFile = false }
+    var showStickerPack by remember(m.id) { mutableStateOf(false) }
+    if (showStickerPack && m.file != null) StickerPackDialog(m.file, m.peerId) { showStickerPack = false }
     // Где на экране строка и сам «пузырь» — по ним стеклянное меню встаёт ровно на место сообщения
     var rowRect by remember { mutableStateOf(Rect.Zero) }
     var bubbleRect by remember { mutableStateOf(Rect.Zero) }
@@ -1359,6 +1383,7 @@ fun MessageBubble(m: ChatMessage, nameOf: (ChatMessage) -> String, showSender: B
     val click: () -> Unit = when {
         m.kind == MsgKind.PHOTO && file != null -> ({ onOpenPhoto(file, m.expiresAt > 0) })
         m.kind == MsgKind.FILE && file != null -> ({ showFile = true })
+        m.kind == MsgKind.STICKER && file != null -> ({ showStickerPack = true })
         else -> openMenu
     }
     val mod = Modifier.widthIn(max = 300.dp)
@@ -1720,6 +1745,65 @@ fun VideoCircle(file: File) {
             thumb?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
             Box(Modifier.size(52.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.45f)), contentAlignment = Alignment.Center) {
                 Icon(Ic.PlayArrow, null, tint = Color.White, modifier = Modifier.size(34.dp))
+            }
+        }
+    }
+}
+
+/** Диалог по тапу на стикер в чате: если файл — из одного из ваших локальных наборов, показывает
+ *  весь этот набор (и позволяет сразу отправить любой его стикер сюда же); если это стикер, которого
+ *  у вас нет (типичный случай для полученного от собеседника), показывает крупный превью и позволяет
+ *  добавить его в один из своих наборов (или создать новый) — без обязательного долгого нажатия. */
+@Composable
+fun StickerPackDialog(file: String, chatId: String, onDismiss: () -> Unit) {
+    val store = IllusionApp.instance.store
+    val node = IllusionApp.instance.node
+    val t = LocalAppTheme.current
+    val s = LocalStrings.current
+    val ctx = LocalContext.current
+    val ownPack = remember(file) { store.packs.firstOrNull { pk -> pk.stickers.any { it.file == file } } }
+    var picking by remember { mutableStateOf(false) }
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(shape = RoundedCornerShape(22.dp), color = Color(t.background)) {
+            Column(Modifier.padding(16.dp).widthIn(max = 320.dp)) {
+                if (ownPack != null) {
+                    Text(ownPack.name, fontWeight = FontWeight.Bold, fontSize = 16.sp, color = Color(t.text))
+                    Spacer(Modifier.height(10.dp))
+                    LazyVerticalGrid(GridCells.Fixed(4), modifier = Modifier.heightIn(max = 280.dp)) {
+                        gridItems(ownPack.stickers.distinctBy { it.id }, key = { it.id }) { st ->
+                            Box(Modifier.size(70.dp).clickable { node.send(chatId, MsgKind.STICKER, "", st.file); onDismiss() }.padding(4.dp)) {
+                                StickerImage(store.media(st.file), Modifier.fillMaxSize(), 200)
+                            }
+                        }
+                    }
+                } else {
+                    Box(Modifier.size(180.dp).align(Alignment.CenterHorizontally), contentAlignment = Alignment.Center) {
+                        StickerImage(store.media(file), Modifier.fillMaxSize(), 400)
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    if (!picking) {
+                        Button(onClick = { picking = true }, modifier = Modifier.align(Alignment.CenterHorizontally)) { Text(s["add_to_pack"]) }
+                    } else if (store.packs.isEmpty()) {
+                        TextButton(onClick = {
+                            val id = store.createPack(s["new_pack"])
+                            store.addReceivedStickerToPack(file, id)
+                            onDismiss()
+                        }) { Text("+ " + s["new_pack"]) }
+                    } else {
+                        Column {
+                            store.packs.forEach { p ->
+                                TextButton(onClick = { store.addReceivedStickerToPack(file, p.id); toast(ctx, s["sticker_saved"]); onDismiss() }) { Text(p.name) }
+                            }
+                            TextButton(onClick = {
+                                val id = store.createPack(s["new_pack"])
+                                store.addReceivedStickerToPack(file, id)
+                                onDismiss()
+                            }) { Text("+ " + s["new_pack"]) }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                TextButton(onClick = onDismiss, modifier = Modifier.align(Alignment.End)) { Text(s["close"]) }
             }
         }
     }
