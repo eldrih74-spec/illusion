@@ -9,6 +9,10 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.togetherWith
 import androidx.compose.animation.scaleIn
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.scaleOut
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.lazy.LazyRow
@@ -723,7 +727,15 @@ private fun ChatScreenBody(nav: Nav, peerId: String) {
                         }
                         val groupedAbove = sameSender(older)
                         val groupedBelow = sameSender(newer)
-                        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+                        // Плавное появление новых сообщений и мягкое "доезжание" на новую позицию
+                        // при перестановке/удалении — вместо мгновенного скачка на место.
+                        Row(Modifier.fillMaxWidth()
+                            .animateItem(
+                                fadeInSpec = tween(220, easing = FastOutSlowInEasing),
+                                placementSpec = spring(dampingRatio = 0.86f, stiffness = Spring.StiffnessMediumLow),
+                                fadeOutSpec = tween(150)
+                            )
+                            .clip(RoundedCornerShape(14.dp))
                             .background(if (isSel) Color(t.accent).copy(alpha = 0.16f) else Color(t.accent).copy(alpha = 0.22f * hl)),
                             verticalAlignment = Alignment.CenterVertically) {
                             SelectCheck(visible = selecting, checked = isSel)
@@ -957,7 +969,10 @@ private fun ChatScreenBody(nav: Nav, peerId: String) {
 
                             Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(horizontal = 4.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Box(Modifier.weight(1f)) {
-                                    if (recording) {
+                                    // Переключение между строкой записи и обычным полем ввода — плавным
+                                    // кросс-фейдом, а не мгновенной подменой содержимого.
+                                    Crossfade(targetState = recording, animationSpec = tween(220), label = "input_row") { rec ->
+                                    if (rec) {
                                         // Полоска записи: красная точка, время, подсказка или «Отмена»
                                         val blink by rememberInfiniteTransition(label = "rec").animateFloat(
                                             1f, 0.2f, infiniteRepeatable(tween(600), RepeatMode.Reverse), label = "dot")
@@ -1013,6 +1028,7 @@ private fun ChatScreenBody(nav: Nav, peerId: String) {
                                             IconButton(onClick = { recordVideo() }) { Icon(Ic.Videocam, null, tint = Color(t.secondary)) }
                                         }
                                     }
+                                    }
                                 }
                                 // Правая кнопка. Микрофон остаётся тем же элементом всю запись — иначе жест оборвётся
                                 when {
@@ -1038,7 +1054,13 @@ private fun ChatScreenBody(nav: Nav, peerId: String) {
                     }
                 }
 
-                if (panel && !selecting) EmojiStickerPanel(
+                // Панель эмодзи/стикеров плавно выезжает снизу с проявлением, а не появляется мгновенно.
+                AnimatedVisibility(
+                    visible = panel && !selecting,
+                    enter = fadeIn(tween(200)) + slideInVertically(tween(240, easing = FastOutSlowInEasing)) { it / 3 },
+                    exit = fadeOut(tween(150)) + slideOutVertically(tween(200, easing = FastOutSlowInEasing)) { it / 3 }
+                ) {
+                EmojiStickerPanel(
                     onTab = { panelTab = it },
                     onEmoji = { insert(it) },
                     onSticker = { file ->
@@ -1061,6 +1083,7 @@ private fun ChatScreenBody(nav: Nav, peerId: String) {
                     onCreateEmoji = { nav.go(Screen.Creator(sticker = false, packId = null)) },
                     onManageStickers = { nav.go(Screen.StickerManager) }
                 )
+                }
             }
 
             // Стрелка «в конец чата»: видна, только когда прокрутили вверх от самого
