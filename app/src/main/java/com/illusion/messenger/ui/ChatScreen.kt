@@ -1769,9 +1769,9 @@ fun VideoCircle(file: File) {
  *  добавить его в один из своих наборов (или создать новый) — без обязательного долгого нажатия. */
 @Composable
 fun StickerPackDialog(file: String, chatId: String, messageId: String, onDismiss: () -> Unit) {
+    val store = IllusionApp.instance.store
     // Набор, присланный вместе с этим сообщением целиком (если отправитель прислал его как набор, не один стикер).
     val received = store.receivedPacks[messageId]
-    val store = IllusionApp.instance.store
     val node = IllusionApp.instance.node
     val t = LocalAppTheme.current
     val s = LocalStrings.current
