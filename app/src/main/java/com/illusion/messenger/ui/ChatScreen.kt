@@ -77,6 +77,8 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -918,6 +920,13 @@ private fun ChatScreenBody(nav: Nav, peerId: String) {
                                         }) {
                                             Icon(if (panel) Ic.Keyboard else Ic.EmojiEmotions, null, tint = Color(t.secondary))
                                         }
+                                        val fieldInteraction = remember { MutableInteractionSource() }
+                                        // Переключение на панель эмодзи не снимает фокус с поля ввода, поэтому
+                                        // onFocusChanged не сработает при повторном тапе на уже сфокусированное
+                                        // поле — слушаем сами нажатия через interactionSource, это надёжнее.
+                                        LaunchedEffect(fieldInteraction) {
+                                            fieldInteraction.interactions.collect { if (it is PressInteraction.Press && panel) { panel = false; keyboard?.show() } }
+                                        }
                                         TextField(
                                             value = text,
                                             onValueChange = { text = it },
@@ -925,9 +934,8 @@ private fun ChatScreenBody(nav: Nav, peerId: String) {
                                             maxLines = 5,
                                             // Новое сообщение и каждое предложение — с заглавной буквы
                                             keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+                                            interactionSource = fieldInteraction,
                                             modifier = Modifier.weight(1f)
-                                                // Нажатие в поле ввода для написания сообщения убирает панель
-                                                // смайликов/стикеров — как при открытии клавиатуры тапом по тексту.
                                                 .onFocusChanged { fs ->
                                                     if (fs.isFocused && panel) panel = false
                                                 },
