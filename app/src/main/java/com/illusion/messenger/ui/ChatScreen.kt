@@ -1065,7 +1065,6 @@ private fun ChatScreenBody(nav: Nav, peerId: String) {
                                     }
                                 }
                                 // Правая кнопка. Микрофон остаётся тем же элементом всю запись — иначе жест оборвётся
-                                when {
                                 val sendActive = !recording && editing == null && text.text.isNotBlank()
                                 // Морф иконки: отправка "влетает" с поворотом и масштабом, а не мгновенно
                                 // подменяет микрофон — лёгкое ощущение превращения одной кнопки в другую.
@@ -1074,6 +1073,7 @@ private fun ChatScreenBody(nav: Nav, peerId: String) {
                                     morph.snapTo(0f)
                                     morph.animateTo(1f, spring(dampingRatio = 0.55f, stiffness = Spring.StiffnessMedium))
                                 }
+                                when {
                                     recLocked -> Box(
                                         Modifier.padding(4.dp).size(42.dp).clip(CircleShape)
                                             .background(Brush.linearGradient(listOf(Color(t.accent), Color(t.primary))))
