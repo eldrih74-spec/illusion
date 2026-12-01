@@ -692,14 +692,22 @@ private fun ChatScreenBody(nav: Nav, peerId: String) {
                     // плюс лёгкий масштаб, чтобы при сдвиге не было видно края картинки.
                     // Цель пересчитывается на каждый кадр скролла, а сама картинка плавно "догоняет" её мягкой пружиной,
                     // без рывков и скачков при быстрой прокрутке.
+                    // Максимально плавная версия: пружина сильно "смягчена" (StiffnessVeryLow — картинка
+                    // медленно и мягко "дотекает" до цели, без малейшего ощущения резкости), а лёгкое
+                    // дыхание масштаба добавляет объём без рывков.
                     val parallaxTarget = listState.firstVisibleItemScrollOffset * 0.08f + listState.firstVisibleItemIndex * 2.5f
                     val parallaxY by animateFloatAsState(
                         targetValue = parallaxTarget.coerceIn(-80f, 80f),
-                        animationSpec = spring(dampingRatio = 1f, stiffness = Spring.StiffnessLow),
+                        animationSpec = spring(dampingRatio = 1f, stiffness = Spring.StiffnessVeryLow),
                         label = "chatWallpaperParallax"
                     )
+                    val parallaxScale by animateFloatAsState(
+                        targetValue = 1.06f + (kotlin.math.abs(parallaxY) / 80f) * 0.015f,
+                        animationSpec = spring(dampingRatio = 1f, stiffness = Spring.StiffnessVeryLow),
+                        label = "chatWallpaperParallaxScale"
+                    )
                     if (img != null) Image(img, null,
-                        Modifier.fillMaxSize().graphicsLayer { translationY = parallaxY; scaleX = 1.06f; scaleY = 1.06f },
+                        Modifier.fillMaxSize().graphicsLayer { translationY = parallaxY; scaleX = parallaxScale; scaleY = parallaxScale },
                         contentScale = ContentScale.Crop)
                     Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = app.themes.dimFor(peerId))))
                 }
