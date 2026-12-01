@@ -108,7 +108,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.shape.GenericShape
 import androidx.compose.ui.geometry.RoundRect
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.unit.Density
 import androidx.compose.foundation.text.InlineTextContent
@@ -791,7 +790,6 @@ private fun ChatScreenBody(nav: Nav, peerId: String) {
                     } + (if ((group?.disappearSec ?: peer?.disappearSec ?: 0) > 0) "  ⏱" else "") +
                         (if (Notifier.isMuted(peerId)) "  🔕" else ""),
                     onBack = { nav.back() },
-                    glassLook = true,
                     onTitleClick = { if (isGroup) nav.go(Screen.GroupInfo(peerId)) else nav.go(Screen.UserProfile(peerId)) },
                     subtitleContent = if (isTyping) ({
                         Row(verticalAlignment = Alignment.CenterVertically) {
