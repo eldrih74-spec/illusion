@@ -133,6 +133,8 @@ fun SettingsScreen(nav: Nav) {
                 SettingsCardDivider()
                 SwitchItem(Ic.Pin, s["favorites_pinned"], s["favorites_pinned_hint"], store.favoritesPinned) { store.updateFavoritesPinned(it) }
                 SettingsCardDivider()
+                SwitchItem(Ic.Palette, s["dyn_accent"], s["dyn_accent_hint"], app.themes.dynamicAccentEnabled) { app.themes.setDynamicAccentEnabled(it) }
+                SettingsCardDivider()
                 CategoryRow(Ic.Info, s["about"], BuildConfig.VERSION_NAME) { nav.go(Screen.SettingsAbout) }
             }
             Spacer(Modifier.height(24.dp + LocalBottomInset.current))

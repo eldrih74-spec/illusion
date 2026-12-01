@@ -31,6 +31,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import com.illusion.messenger.data.Avatars
 import java.security.MessageDigest
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
@@ -185,8 +186,54 @@ class ThemeManager(context: Context) {
     fun look(chatId: String): ChatLook = chatLooks[chatId] ?: ChatLook()
 
     /** Тема чата: своя, если выбрана и ещё существует, иначе общая. */
-    fun themeFor(chatId: String): IllusionTheme =
-        chatLooks[chatId]?.themeId?.let { id -> themes.firstOrNull { it.id == id } } ?: current
+    // ---------- Динамический акцент (Material You-подобный) ----------
+    /** Подбирать ли акцентный цвет чата по фото собеседника/группы вместо фиксированной темы. */
+    var dynamicAccentEnabled by mutableStateOf(prefs.getBoolean("dyn_accent", true))
+        private set
+    fun setDynamicAccentEnabled(v: Boolean) { dynamicAccentEnabled = v; prefs.edit().putBoolean("dyn_accent", v).apply() }
+    private val dynamicAccentCache = mutableMapOf<String, Int?>()
+    /** Акцентный цвет, усреднённый и насыщенный из фото чата — null, если фото нет или функция
+     *  выключена. Кэшируется в памяти по id (сбрасывается при смене чата, не переживает перезапуск). */
+    fun dynamicAccent(chatId: String): Int? {
+        if (!dynamicAccentEnabled) return null
+        dynamicAccentCache[chatId]?.let { return it }
+        val f = Avatars.file(chatId)
+        val color = if (!f.exists()) null else runCatching {
+            val opts = BitmapFactory.Options().apply { inSampleSize = 16 }
+            val bmp = BitmapFactory.decodeFile(f.absolutePath, opts) ?: return@runCatching null
+            var r = 0L; var g = 0L; var b = 0L; var n = 0L
+            var y = 0
+            while (y < bmp.height) {
+                var x = 0
+                while (x < bmp.width) {
+                    val p = bmp.getPixel(x, y)
+                    r += android.graphics.Color.red(p); g += android.graphics.Color.green(p); b += android.graphics.Color.blue(p); n++
+                    x += 2
+                }
+                y += 2
+            }
+            if (n == 0L) return@runCatching null
+            val avg = android.graphics.Color.rgb((r / n).toInt(), (g / n).toInt(), (b / n).toInt())
+            val hsv = FloatArray(3)
+            android.graphics.Color.colorToHSV(avg, hsv)
+            // усреднённый цвет фото часто слишком блёклый/тёмный для акцента — усиливаем
+            hsv[1] = hsv[1].coerceAtLeast(0.55f)
+            hsv[2] = hsv[2].coerceIn(0.45f, 0.82f)
+            android.graphics.Color.HSVToColor(255, hsv)
+        }.getOrNull()
+        dynamicAccentCache[chatId] = color
+        return color
+    }
+    fun invalidateDynamicAccent(chatId: String) { dynamicAccentCache.remove(chatId) }
+
+    fun themeFor(chatId: String): IllusionTheme {
+        val explicitId = chatLooks[chatId]?.themeId
+        val base = explicitId?.let { id -> themes.firstOrNull { it.id == id } } ?: current
+        // Если пользователь явно выбрал тему для этого чата — не подменяем её акцент.
+        if (explicitId != null) return base
+        val dyn = dynamicAccent(chatId) ?: return base
+        return base.copy(accent = dyn)
+    }
 
     fun wallpaperFor(chatId: String): File? {
         val l = chatLooks[chatId]

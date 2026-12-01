@@ -178,6 +178,7 @@ fun GlassMessageMenu(
 ) {
     val t = LocalAppTheme.current
     val density = LocalDensity.current
+    val haptic = LocalHapticFeedback.current
     val appear = remember { Animatable(0f) }
     LaunchedEffect(Unit) { appear.animateTo(1f, spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMediumLow)) }
     BackHandler { onDismiss() }
@@ -242,6 +243,8 @@ fun GlassMessageMenu(
                     .background(if (sel) Color(t.accent).copy(alpha = 0.25f) else Color.Transparent)
                     .graphicsLayer { scaleX = tapScale.value; scaleY = tapScale.value }
                     .clickable {
+                        // Лёгкий тактильный отклик на сам тап по эмодзи, до визуальной анимации.
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                         onReact(e)
                         // "Призрак" — полупрозрачная копия эмодзи всплывает вверх и тает, а сам
                         // значок в этот момент слегка сжимается (отклик на тап), прежде чем меню

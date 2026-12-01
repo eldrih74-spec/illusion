@@ -6,6 +6,9 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.togetherWith
+import androidx.compose.animation.scaleIn
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.lazy.LazyRow
@@ -103,6 +106,11 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.GenericShape
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.unit.Density
 import androidx.compose.foundation.text.InlineTextContent
 import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.material3.AlertDialog
@@ -189,6 +197,48 @@ import kotlin.random.Random
 val STANDARD_EMOJI: List<String> = "😀 😃 😄 😁 😆 😅 😂 🤣 😊 😇 🙂 🙃 😉 😌 😍 🥰 😘 😗 😙 😚 😋 😛 😝 😜 🤪 🤨 🧐 🤓 😎 🥳 😏 😒 😞 😔 😟 😕 🙁 😣 😖 😫 😩 🥺 😢 😭 😤 😠 😡 🤬 🤯 😳 🥵 🥶 😱 😨 😰 😥 😓 🤗 🤔 🤭 🤫 🤥 😶 😐 😑 😬 🙄 😯 😦 😧 😮 😲 🥱 😴 🤤 😪 😵 🤐 🥴 🤢 🤮 🤧 😷 🤒 🤕 🤑 🤠 😈 👿 👻 💀 👽 🤖 🎃 😺 😸 😹 😻 😼 😽 🙀 😿 😾 👋 🤚 ✋ 👌 🤌 ✌️ 🤞 🤟 🤘 🤙 👈 👉 👆 👇 👍 👎 ✊ 👊 👏 🙌 🙏 💪 ❤️ 🧡 💛 💚 💙 💜 🖤 🤍 💔 💕 💯 🔥 ✨ ⭐ 🌈 ☀️ 🌙 ⚡ 🎉 🎁 🎈 🍕 🍔 🍟 ☕ 🍺 🍷 🐶 🐱 🦊 🐻 🐼 🐸 🦄 🌹 🌸 🍀 🚀 💎 🎵 📷 💡 ✅ ❌ ❓".split(" ").filter { it.isNotBlank() }
 
 val QUICK_REACTIONS = listOf("👍", "❤️", "😂", "😮", "😢", "🔥")
+
+/** Форма пузыря сообщения: обычный скруглённый прямоугольник плюс, если showTail=true,
+ *  маленький заострённый «хвостик» у внешнего нижнего угла — настоящий, а не просто
+ *  уменьшенный радиус скругления (как в iMessage/Telegram). */
+private fun tailedBubbleShape(density: Density, outgoing: Boolean, topCorner: Dp, tailCorner: Dp, showTail: Boolean): Shape {
+    val otherCorner = 18.dp
+    val tailSizeDp = 6.dp
+    return GenericShape { size, _ ->
+        val topPx = with(density) { topCorner.toPx() }
+        val otherPx = with(density) { otherCorner.toPx() }
+        val tailCornerPx = with(density) { tailCorner.toPx() }
+        val tailPx = with(density) { tailSizeDp.toPx() }
+        val tl = if (outgoing) otherPx else topPx
+        val tr = if (outgoing) topPx else otherPx
+        val br = if (outgoing) tailCornerPx else otherPx
+        val bl = if (outgoing) otherPx else tailCornerPx
+        addRoundRect(RoundRect(0f, 0f, size.width, size.height,
+            CornerRadius(tl), CornerRadius(tr), CornerRadius(br), CornerRadius(bl)))
+        if (showTail) {
+            if (outgoing) {
+                moveTo(size.width - tailPx - 1f, size.height - 0.5f)
+                lineTo(size.width + tailPx * 0.7f, size.height + tailPx * 0.55f)
+                lineTo(size.width - 0.5f, size.height - tailPx - 1f)
+                close()
+            } else {
+                moveTo(tailPx + 1f, size.height - 0.5f)
+                lineTo(-tailPx * 0.7f, size.height + tailPx * 0.55f)
+                lineTo(0.5f, size.height - tailPx - 1f)
+                close()
+            }
+        }
+    }
+}
+
+/** Пульсирующий серый плейсхолдер — пока тяжёлое медиа (фото/видео) ещё декодируется. */
+@Composable
+fun ShimmerBox(modifier: Modifier) {
+    val t = LocalAppTheme.current
+    val alpha by rememberInfiniteTransition(label = "shimmer").animateFloat(
+        0.35f, 0.65f, infiniteRepeatable(tween(850, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "shimmer_a")
+    Box(modifier.clip(RoundedCornerShape(12.dp)).background(Color(t.secondary).copy(alpha = alpha)))
+}
 
 val TIMER_OPTIONS = listOf(0 to "timer_off", 10 to "t_10s", 30 to "t_30s", 300 to "t_5m", 3600 to "t_1h", 86400 to "t_1d", 604800 to "t_1w")
 // Таймеры, доступные при отправке файла (отдельно от общих таймеров сообщений выше) —
@@ -741,6 +791,7 @@ private fun ChatScreenBody(nav: Nav, peerId: String) {
                     } + (if ((group?.disappearSec ?: peer?.disappearSec ?: 0) > 0) "  ⏱" else "") +
                         (if (Notifier.isMuted(peerId)) "  🔕" else ""),
                     onBack = { nav.back() },
+                    glassLook = true,
                     onTitleClick = { if (isGroup) nav.go(Screen.GroupInfo(peerId)) else nav.go(Screen.UserProfile(peerId)) },
                     subtitleContent = if (isTyping) ({
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -750,7 +801,12 @@ private fun ChatScreenBody(nav: Nav, peerId: String) {
                         }
                     }) else null,
                     leading = {
-                        Box(Modifier.clickable { if (isGroup) nav.go(Screen.GroupInfo(peerId)) else nav.go(Screen.UserProfile(peerId)) }) {
+                        // Упрощённый аналог shared-element перехода: аватар "вырастает" из
+                        // небольшого масштаба с проявлением при первом появлении экрана чата.
+                        val enter = remember(peerId) { Animatable(0.4f) }
+                        LaunchedEffect(peerId) { enter.animateTo(1f, spring(dampingRatio = 0.62f, stiffness = Spring.StiffnessMedium)) }
+                        Box(Modifier.graphicsLayer { scaleX = enter.value; scaleY = enter.value; alpha = enter.value.coerceIn(0f, 1f) }
+                            .clickable { if (isGroup) nav.go(Screen.GroupInfo(peerId)) else nav.go(Screen.UserProfile(peerId)) }) {
                             Avatar(peerName, peerId, 38.dp)
                         }
                     },
@@ -968,7 +1024,7 @@ private fun ChatScreenBody(nav: Nav, peerId: String) {
                                     else -> Box(
                                         Modifier.padding(end = 4.dp).size(40.dp).clip(CircleShape)
                                             .background(Brush.linearGradient(listOf(Color(t.accent), Color(t.primary))))
-                                            .clickable { sendText() },
+                                            .clickable { haptic.performHapticFeedback(HapticFeedbackType.LongPress); sendText() },
                                         contentAlignment = Alignment.Center
                                     ) { Icon(Ic.Send, s["send"], tint = Color.White, modifier = Modifier.size(20.dp)) }
                                 }
@@ -1378,8 +1434,14 @@ fun MessageBubble(m: ChatMessage, nameOf: (ChatMessage) -> String, showSender: B
     val align = if (m.outgoing) Alignment.End else Alignment.Start
     val topCorner = if (groupedAbove) 6.dp else 18.dp
     val tailCorner = if (groupedBelow) 6.dp else 4.dp
-    val shape = if (m.outgoing) RoundedCornerShape(18.dp, topCorner, tailCorner, 18.dp)
-    else RoundedCornerShape(topCorner, 18.dp, 18.dp, tailCorner)
+    // Последнее сообщение в цепочке подряд (groupedBelow == false) получает настоящий
+    // заострённый «хвостик» у внешнего нижнего угла — как в iMessage/Telegram, а не только
+    // уменьшенный радиус скругления.
+    val density = LocalDensity.current
+    val showTail = !groupedBelow && m.kind != MsgKind.STICKER
+    val shape = remember(groupedAbove, groupedBelow, m.outgoing, showTail) {
+        tailedBubbleShape(density, outgoing = m.outgoing, topCorner = topCorner, tailCorner = tailCorner, showTail = showTail)
+    }
     val bubbleColor = Color(if (m.outgoing) t.bubbleOut else t.bubbleIn)
     val file = m.file?.let { store.media(it) }
     var showFile by remember(m.id) { mutableStateOf(false) }
@@ -1486,7 +1548,7 @@ fun MessageBubble(m: ChatMessage, nameOf: (ChatMessage) -> String, showSender: B
                                 if (loaded != null) Image(loaded, null,
                                     Modifier.widthIn(max = 280.dp).heightIn(max = 340.dp).clip(RoundedCornerShape(12.dp)),
                                     contentScale = ContentScale.Fit)
-                                else Text("📷", fontSize = 48.sp)
+                                else ShimmerBox(Modifier.width(220.dp).height(220.dp))
                             }
                             MsgKind.FILE -> Box(Modifier.align(Alignment.Start)) { FileBubbleContent(file, m.fileName) }
                             else -> file?.let { VoiceBubble(it) }
@@ -1517,11 +1579,18 @@ private fun MetaRow(m: ChatMessage, pill: Boolean) {
         if (m.outgoing) {
             val themes = IllusionApp.instance.themes
             Spacer(Modifier.width(3.dp))
-            Text(
-                when (m.status) { MsgStatus.PENDING -> themes.pendingIcon; MsgStatus.SENT -> themes.checkIcon; else -> themes.checkIcon + themes.checkIcon },
-                fontSize = 11.sp,
-                color = if (pill) Color.White else if (m.status >= MsgStatus.READ) Color(t.accent) else Color(t.secondary)
-            )
+            // Галочки проявляются одна за другой с лёгким масштабом, а не мгновенно подменяются.
+            AnimatedContent(
+                targetState = m.status,
+                transitionSpec = { (fadeIn(tween(180)) + scaleIn(initialScale = 0.6f, animationSpec = tween(180))) togetherWith fadeOut(tween(120)) },
+                label = "status_check"
+            ) { st ->
+                Text(
+                    when (st) { MsgStatus.PENDING -> themes.pendingIcon; MsgStatus.SENT -> themes.checkIcon; else -> themes.checkIcon + themes.checkIcon },
+                    fontSize = 11.sp,
+                    color = if (pill) Color.White else if (st >= MsgStatus.READ) Color(t.accent) else Color(t.secondary)
+                )
+            }
         }
     }
 }
