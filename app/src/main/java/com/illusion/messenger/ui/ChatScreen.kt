@@ -596,20 +596,27 @@ private fun ChatScreenBody(nav: Nav, peerId: String) {
             if (staged == null) toast(ctx, s["file_too_large"]) else pendingFile = staged
         }
     }
-    LaunchedEffect(pendingFile, pendingFileQueue) {
-        if (pendingFile == null && pendingFileQueue.isNotEmpty()) {
-            val next = pendingFileQueue.first()
-            pendingFileQueue = pendingFileQueue.drop(1)
-            stageFile(next)
-        }
+    // Подхватывает следующий файл из очереди, только если текущий уже отправлен/отменён.
+    // ВАЖНО: вызывается только из конкретных точек (выбор файлов, onSend, onCancel), а не
+    // из LaunchedEffect по ключам (pendingFile, pendingFileQueue) — такой эффект сам себя
+    // перезапускал на каждом изменении очереди ДО того, как stageFile() успевал асинхронно
+    // выставить pendingFile, из-за чего запускалось сразу несколько параллельных стадирований
+    // файлов, которые гонялись за одной и той же переменной pendingFile — большая часть
+    // выбранных файлов терялась (перезатиралась), отправлялись только некоторые из них.
+    fun pumpFileQueue() {
+        if (pendingFile != null || pendingFileQueue.isEmpty()) return
+        val next = pendingFileQueue.first()
+        pendingFileQueue = pendingFileQueue.drop(1)
+        stageFile(next)
     }
     val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
-        if (uris.isNotEmpty()) pendingFileQueue = pendingFileQueue + uris
+        if (uris.isNotEmpty()) { pendingFileQueue = pendingFileQueue + uris; pumpFileQueue() }
     }
     pendingFile?.let { (f, display) ->
         SendFileDialog(f, display, initialTtlSec = group?.disappearSec ?: peer?.disappearSec ?: 0,
             onSend = { ttlSec ->
                 pendingFile = null
+                pumpFileQueue()
                 val reply = takeReply()
                 scope.launch {
                     val name = withContext(Dispatchers.IO) {
@@ -619,7 +626,7 @@ private fun ChatScreenBody(nav: Nav, peerId: String) {
                     else node.send(peerId, MsgKind.FILE, "", name, fileName = display, replyTo = reply, ttlOverride = ttlSec)
                 }
             },
-            onCancel = { f.delete(); pendingFile = null })
+            onCancel = { f.delete(); pendingFile = null; pumpFileQueue() })
     }
 
     fun insert(str: String) {
