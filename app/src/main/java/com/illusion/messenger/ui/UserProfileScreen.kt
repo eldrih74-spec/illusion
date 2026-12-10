@@ -1,5 +1,10 @@
 package com.illusion.messenger.ui
 
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.Spring
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.ui.graphics.Brush
 import android.Manifest
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -111,7 +116,15 @@ private fun UserProfileBody(nav: Nav, peerId: String) {
         // ---------- Шапка ----------
         // Шапка: на фоне только сам фон и маленькие кнопки «назад»/«меню» в углах —
         // аватар, имя, статус и быстрые действия вынесены ниже, чтобы не перекрывать фон.
-        ProfileBackdrop(peerId, Modifier.fillMaxWidth().height(200.dp).clip(RoundedCornerShape(bottomStart = 28.dp, bottomEnd = 28.dp))) {
+        // Тап по фону плавно «раскрывает» его (шапка вырастает пружиной), повторный тап — сворачивает.
+        var bgExpanded by remember { mutableStateOf(false) }
+        val bgHeight by animateDpAsState(if (bgExpanded) 520.dp else 300.dp,
+            spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessMediumLow), label = "profileBgExpand")
+        ProfileBackdrop(peerId, Modifier.fillMaxWidth().height(bgHeight).clip(RoundedCornerShape(bottomStart = 28.dp, bottomEnd = 28.dp))
+            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { bgExpanded = !bgExpanded }) {
+            // Мягкое затемнение снизу — чтобы аватар и имя читались на любой картинке.
+            Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(180.dp)
+                .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.6f)))))
             IconButton(onClick = { nav.back() }, modifier = Modifier.padding(4.dp)) {
                 Icon(Ic.ArrowBack, null, tint = Color.White)
             }
@@ -123,20 +136,20 @@ private fun UserProfileBody(nav: Nav, peerId: String) {
                     DropdownMenuItem(text = { Text(s["peer_decoration"]) }, onClick = { showHeaderMenu = false; showPeerDecoration = true })
                 }
             }
-        }
-        Column(Modifier.fillMaxWidth().padding(top = 16.dp, bottom = 12.dp),
-                horizontalAlignment = Alignment.CenterHorizontally) {
+            Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(bottom = 18.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 Avatar(name, peerId, 112.dp, online, fullScreenView = true)
                 Spacer(Modifier.height(12.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(name + if (peer?.verified == true) " ✔" else "", color = Color(t.text), fontSize = 23.sp, fontWeight = FontWeight.SemiBold,
+                    Text(name + if (peer?.verified == true) " ✔" else "", color = Color.White, fontSize = 23.sp, fontWeight = FontWeight.SemiBold,
                         textAlign = TextAlign.Center, modifier = Modifier.padding(horizontal = 24.dp))
                     NameBadge(peerId, 26.dp)
                 }
-                if (typing) ActivityLine(peerId, false, s, Color(t.accent), 14.sp)
+                if (typing) ActivityLine(peerId, false, s, Color.White, 14.sp)
                 else Text(if (online) s["online"] else s["offline"],
-                    color = if (online) Color(t.accent) else Color(t.secondary), fontSize = 14.sp)
-                Spacer(Modifier.height(16.dp))
+                    color = if (online) Color(t.accent) else Color.White.copy(alpha = 0.8f), fontSize = 14.sp)
+            }
+        }
+        Column(Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 // Быстрые действия
                 Row(Modifier.padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     QuickAction(Ic.ChatBubble, s["write"], Modifier.weight(1f)) { nav.back(); if (nav.top != Screen.Chat(peerId)) nav.go(Screen.Chat(peerId)) }
@@ -147,7 +160,7 @@ private fun UserProfileBody(nav: Nav, peerId: String) {
                         if (muted) { Notifier.unmute(ctx, peerId); toast(ctx, s["unmute_done"]) } else showMute = true
                     }
                 }
-            }
+        }
 
         // ---------- Сведения ----------
         SectionHeader(s["info"])

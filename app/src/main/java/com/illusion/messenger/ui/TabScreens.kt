@@ -1,5 +1,10 @@
 package com.illusion.messenger.ui
 
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.Spring
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.ui.graphics.Brush
 import com.illusion.messenger.ui.icons.Ic
 import android.graphics.Bitmap
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -201,7 +206,15 @@ fun ProfileScreen(nav: Nav) {
         // Шапка профиля: большой аватар на фоне основного цвета
         // Шапка профиля: на фоне теперь только сам фон (картинка/видео/узор) и маленькая кнопка меню в углу —
         // аватар, имя и статус вынесены ниже, под фон, чтобы ничего не перекрывало выбранную картинку.
-        ProfileBackdrop(store.myId, Modifier.fillMaxWidth().height(200.dp)) {
+        // Тап по фону плавно «раскрывает» его (шапка вырастает пружиной), повторный тап — сворачивает.
+        var bgExpanded by remember { mutableStateOf(false) }
+        val bgHeight by animateDpAsState(if (bgExpanded) 520.dp else 300.dp,
+            spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessMediumLow), label = "profileBgExpand")
+        ProfileBackdrop(store.myId, Modifier.fillMaxWidth().height(bgHeight)
+            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { bgExpanded = !bgExpanded }) {
+            // Мягкое затемнение снизу — чтобы аватар и имя читались на любой картинке.
+            Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(180.dp)
+                .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.6f)))))
             var profileMenu by remember { mutableStateOf(false) }
             Box(
                 Modifier.align(Alignment.TopEnd).padding(top = 10.dp, end = 10.dp).size(40.dp).clip(CircleShape)
@@ -215,8 +228,7 @@ fun ProfileScreen(nav: Nav) {
                         onClick = { profileMenu = false; name = store.myName; showNameEdit = true })
                 }
             }
-        }
-        Column(Modifier.fillMaxWidth().padding(top = 16.dp, bottom = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(bottom = 18.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 Box {
                     val myAnim = rememberAnimAvatar(store.myId)
                     val myPhoto = if (myAnim == null) Avatars.image(store.myId) else null
@@ -263,15 +275,16 @@ fun ProfileScreen(nav: Nav) {
                 }
                 Spacer(Modifier.height(12.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(store.myName, color = Color(t.text), fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
+                    Text(store.myName, color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
                     NameBadge(store.myId, 26.dp)
                 }
                 Text(
                     if (node.relay.status == "online") s["relay_online"] else s["tab_profile_local"],
-                    color = Color(t.secondary), fontSize = 13.sp
+                    color = Color.White.copy(alpha = 0.82f), fontSize = 13.sp
                 )
-                Spacer(Modifier.height(10.dp))
+            }
         }
+        Spacer(Modifier.height(8.dp))
 
         SectionHeader(s["network"])
         SettingsItem(Ic.Wifi, s["my_address"],
