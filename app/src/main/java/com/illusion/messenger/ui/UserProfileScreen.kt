@@ -109,7 +109,9 @@ private fun UserProfileBody(nav: Nav, peerId: String) {
 
     Column(Modifier.fillMaxSize().background(Color(t.background)).verticalScroll(rememberScrollState())) {
         // ---------- Шапка ----------
-        ProfileBackdrop(peerId, Modifier.fillMaxWidth().clip(RoundedCornerShape(bottomStart = 28.dp, bottomEnd = 28.dp))) {
+        // Шапка: на фоне только сам фон и маленькие кнопки «назад»/«меню» в углах —
+        // аватар, имя, статус и быстрые действия вынесены ниже, чтобы не перекрывать фон.
+        ProfileBackdrop(peerId, Modifier.fillMaxWidth().height(200.dp).clip(RoundedCornerShape(bottomStart = 28.dp, bottomEnd = 28.dp))) {
             IconButton(onClick = { nav.back() }, modifier = Modifier.padding(4.dp)) {
                 Icon(Ic.ArrowBack, null, tint = Color.White)
             }
@@ -121,18 +123,19 @@ private fun UserProfileBody(nav: Nav, peerId: String) {
                     DropdownMenuItem(text = { Text(s["peer_decoration"]) }, onClick = { showHeaderMenu = false; showPeerDecoration = true })
                 }
             }
-            Column(Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 20.dp),
+        }
+        Column(Modifier.fillMaxWidth().padding(top = 16.dp, bottom = 12.dp),
                 horizontalAlignment = Alignment.CenterHorizontally) {
                 Avatar(name, peerId, 112.dp, online, fullScreenView = true)
                 Spacer(Modifier.height(12.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(name + if (peer?.verified == true) " ✔" else "", color = Color.White, fontSize = 23.sp, fontWeight = FontWeight.SemiBold,
+                    Text(name + if (peer?.verified == true) " ✔" else "", color = Color(t.text), fontSize = 23.sp, fontWeight = FontWeight.SemiBold,
                         textAlign = TextAlign.Center, modifier = Modifier.padding(horizontal = 24.dp))
                     NameBadge(peerId, 26.dp)
                 }
-                if (typing) ActivityLine(peerId, false, s, Color.White.copy(alpha = 0.95f), 14.sp)
+                if (typing) ActivityLine(peerId, false, s, Color(t.accent), 14.sp)
                 else Text(if (online) s["online"] else s["offline"],
-                    color = Color.White.copy(alpha = if (online) 0.95f else 0.7f), fontSize = 14.sp)
+                    color = if (online) Color(t.accent) else Color(t.secondary), fontSize = 14.sp)
                 Spacer(Modifier.height(16.dp))
                 // Быстрые действия
                 Row(Modifier.padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -145,7 +148,6 @@ private fun UserProfileBody(nav: Nav, peerId: String) {
                     }
                 }
             }
-        }
 
         // ---------- Сведения ----------
         SectionHeader(s["info"])
@@ -246,11 +248,12 @@ private fun UserProfileBody(nav: Nav, peerId: String) {
 /** Кнопка быстрого действия под аватаром: значок и подпись в полупрозрачной плашке. */
 @Composable
 private fun QuickAction(icon: ImageVector, label: String, modifier: Modifier, onClick: () -> Unit) {
-    Column(modifier.clip(RoundedCornerShape(16.dp)).background(Color.White.copy(alpha = 0.16f)).clickable(onClick = onClick)
+    val t = LocalAppTheme.current
+    Column(modifier.clip(RoundedCornerShape(16.dp)).background(Color(t.accent).copy(alpha = 0.14f)).clickable(onClick = onClick)
         .padding(vertical = 10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Icon(icon, null, tint = Color.White, modifier = Modifier.size(22.dp))
+        Icon(icon, null, tint = Color(t.accent), modifier = Modifier.size(22.dp))
         Spacer(Modifier.height(4.dp))
-        Text(label, color = Color.White, fontSize = 11.sp, maxLines = 1)
+        Text(label, color = Color(t.text), fontSize = 11.sp, maxLines = 1)
     }
 }
 

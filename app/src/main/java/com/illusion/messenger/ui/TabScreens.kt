@@ -199,9 +199,9 @@ fun ProfileScreen(nav: Nav) {
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         // Шапка профиля: большой аватар на фоне основного цвета
-        ProfileBackdrop(store.myId, Modifier.fillMaxWidth()) {
-            // Значок-гамбургер (три горизонтальные линии) в правом верхнем углу шапки профиля —
-            // заменяет отдельную круглую кнопку-карандаш: редактирование имени теперь открывается отсюда.
+        // Шапка профиля: на фоне теперь только сам фон (картинка/видео/узор) и маленькая кнопка меню в углу —
+        // аватар, имя и статус вынесены ниже, под фон, чтобы ничего не перекрывало выбранную картинку.
+        ProfileBackdrop(store.myId, Modifier.fillMaxWidth().height(200.dp)) {
             var profileMenu by remember { mutableStateOf(false) }
             Box(
                 Modifier.align(Alignment.TopEnd).padding(top = 10.dp, end = 10.dp).size(40.dp).clip(CircleShape)
@@ -215,9 +215,8 @@ fun ProfileScreen(nav: Nav) {
                         onClick = { profileMenu = false; name = store.myName; showNameEdit = true })
                 }
             }
-            Box(Modifier.fillMaxWidth().padding(top = 28.dp, bottom = 22.dp),
-                contentAlignment = Alignment.Center) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        }
+        Column(Modifier.fillMaxWidth().padding(top = 16.dp, bottom = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 Box {
                     val myAnim = rememberAnimAvatar(store.myId)
                     val myPhoto = if (myAnim == null) Avatars.image(store.myId) else null
@@ -233,7 +232,7 @@ fun ProfileScreen(nav: Nav) {
                     // Значок камеры: подсказка, что фото можно сменить
                     Box(
                         Modifier.align(Alignment.BottomEnd).size(30.dp).clip(CircleShape)
-                            .background(Color(t.accent)).border(2.dp, Color(t.primary), CircleShape),
+                            .background(Color(t.accent)).border(2.dp, Color(t.background), CircleShape),
                         contentAlignment = Alignment.Center
                     ) {
                         if (avatarBusy) CircularProgressIndicator(Modifier.size(14.dp), color = Color.White, strokeWidth = 2.dp)
@@ -264,17 +263,14 @@ fun ProfileScreen(nav: Nav) {
                 }
                 Spacer(Modifier.height(12.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(store.myName, color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
+                    Text(store.myName, color = Color(t.text), fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
                     NameBadge(store.myId, 26.dp)
                 }
                 Text(
                     if (node.relay.status == "online") s["relay_online"] else s["tab_profile_local"],
-                    color = Color.White.copy(alpha = 0.75f), fontSize = 13.sp
+                    color = Color(t.secondary), fontSize = 13.sp
                 )
-        // Отступ под шапкой профиля (ID для связи через интернет теперь только в Настройках).
-        Spacer(Modifier.height(18.dp))
-            }
-            }
+                Spacer(Modifier.height(10.dp))
         }
 
         SectionHeader(s["network"])
