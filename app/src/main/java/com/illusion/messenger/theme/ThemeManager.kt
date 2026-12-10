@@ -541,8 +541,28 @@ class ThemeManager(context: Context) {
 
     // ---------- Фон профиля ----------
     /** Фон шапки профиля вместо сплошного цвета: узор из значка, своя картинка или своё видео (зацикленное, без звука). Видно только у вас в приложении. */
-    data class ProfileBg(val mode: String = "default", val icon: String? = null, val image: String? = null, val video: String? = null) {
+    /** fx/fy (-1..1) — какая часть картинки/видео видна в шапке (как BiasAlignment): 0/0 — центр. */
+    data class ProfileBg(val mode: String = "default", val icon: String? = null, val image: String? = null, val video: String? = null,
+                         val fx: Float = 0f, val fy: Float = 0f) {
         val isDefault get() = mode == "default"
+    }
+    private fun clampBias(v: Float) = if (v.isNaN()) 0f else v.coerceIn(-1f, 1f)
+    /** Добавка к хэшу фона только при сдвинутом положении — у несдвинутых фонов хэш прежний (совместимо со старыми версиями). */
+    private fun posTag(b: ProfileBg) = if (b.fx == 0f && b.fy == 0f) "" else ":" + String.format(java.util.Locale.US, "%.3f,%.3f", b.fx, b.fy)
+    /** Сдвинуть видимую часть своей картинки/видео фона профиля, чтобы нужный кусок не обрезался. */
+    fun setProfileBgPosition(id: String, fx: Float, fy: Float) {
+        val next = synchronized(ioLock) {
+            val cur = profileBgSnap[id] ?: return
+            if (cur.mode != "image" && cur.mode != "video") return
+            val n = cur.copy(fx = clampBias(fx), fy = clampBias(fy))
+            profileBgSnap[id] = n
+            persistProfileBgsLocked()
+            n
+        }
+        ui {
+            profileBgs[id] = next
+            bumpProfileBg(id)
+        }
     }
     private val bgDir = File(dir, "profile_bg").apply { mkdirs() }
     val profileBgs = mutableStateMapOf<String, ProfileBg>()
@@ -643,7 +663,8 @@ class ThemeManager(context: Context) {
     private fun persistProfileBgsLocked() {
         val o = JSONObject()
         profileBgSnap.forEach { (id, b) ->
-            o.put(id, JSONObject().put("mode", b.mode).put("icon", b.icon ?: "").put("image", b.image ?: "").put("video", b.video ?: ""))
+            o.put(id, JSONObject().put("mode", b.mode).put("icon", b.icon ?: "").put("image", b.image ?: "").put("video", b.video ?: "")
+                .put("fx", b.fx.toDouble()).put("fy", b.fy.toDouble()))
         }
         prefs.edit().putString("profile_bgs", o.toString()).apply()
     }
@@ -659,7 +680,8 @@ class ThemeManager(context: Context) {
                     val image = j.optString("image").ifEmpty { null }?.takeIf { File(bgDir, it).exists() }
                     val video = j.optString("video").ifEmpty { null }?.takeIf { File(bgDir, it).exists() }
                     if (mode in setOf("icons", "image", "video")) {
-                        val b = ProfileBg(mode, icon, image, video)
+                        val b = ProfileBg(mode, icon, image, video,
+                            clampBias(j.optDouble("fx", 0.0).toFloat()), clampBias(j.optDouble("fy", 0.0).toFloat()))
                         profileBgs[id] = b
                         profileBgSnap[id] = b
                     }
@@ -684,7 +706,7 @@ class ThemeManager(context: Context) {
             "video" -> b.video?.let { runCatching { File(bgDir, it).takeIf { f -> f.exists() }?.readBytes() }.getOrNull() }
             else -> null
         }
-        return sha256Of(b.mode + ":" + (b.icon ?: ""), bytes)
+        return sha256Of(b.mode + ":" + (b.icon ?: "") + posTag(b), bytes)
     }
     /** Байты картинки/видео своего фона профиля id — для отправки собеседникам. */
     fun myProfileBgSnapshot(id: String): ProfileBg? = profileBgSnap[id]
@@ -704,7 +726,7 @@ class ThemeManager(context: Context) {
             "video" -> b.video?.let { runCatching { File(peerBgDir, it).takeIf { f -> f.exists() }?.readBytes() }.getOrNull() }
             else -> null
         }
-        return sha256Of(b.mode + ":" + (b.icon ?: ""), bytes)
+        return sha256Of(b.mode + ":" + (b.icon ?: "") + posTag(b), bytes)
     }
     /** true — хэш, полученный от собеседника, отличается от уже сохранённого, пора запросить данные. */
     fun peerProfileBgNeedsUpdate(id: String, remoteHash: String): Boolean = remoteHash != peerProfileBgHash(id)
@@ -727,9 +749,9 @@ class ThemeManager(context: Context) {
     }
 
     /** Применить фон профиля, полученный по сети от собеседника id. mode="default" — собеседник его убрал. */
-    fun receivePeerProfileBg(id: String, mode: String, icon: String?, imageBytes: ByteArray?, videoBytes: ByteArray?) {
+    fun receivePeerProfileBg(id: String, mode: String, icon: String?, imageBytes: ByteArray?, videoBytes: ByteArray?, fx: Float = 0f, fy: Float = 0f) {
         if (id.isBlank()) return
-        val next: ProfileBg? = when (mode) {
+        val next0: ProfileBg? = when (mode) {
             "default" -> null
             "icons" -> ProfileBg(mode = "icons", icon = icon?.take(16)?.ifEmpty { null } ?: "✨")
             "image" -> {
@@ -746,6 +768,7 @@ class ThemeManager(context: Context) {
             }
             else -> return
         }
+        val next = next0?.let { if (it.mode == "image" || it.mode == "video") it.copy(fx = clampBias(fx), fy = clampBias(fy)) else it }
         val prev = synchronized(ioLock) {
             val old = if (next == null) peerProfileBgSnap.remove(id) else peerProfileBgSnap.put(id, next)
             persistPeerProfileBgsLocked()
@@ -761,7 +784,8 @@ class ThemeManager(context: Context) {
     private fun persistPeerProfileBgsLocked() {
         val o = JSONObject()
         peerProfileBgSnap.forEach { (id, b) ->
-            o.put(id, JSONObject().put("mode", b.mode).put("icon", b.icon ?: "").put("image", b.image ?: "").put("video", b.video ?: ""))
+            o.put(id, JSONObject().put("mode", b.mode).put("icon", b.icon ?: "").put("image", b.image ?: "").put("video", b.video ?: "")
+                .put("fx", b.fx.toDouble()).put("fy", b.fy.toDouble()))
         }
         prefs.edit().putString("peer_profile_bgs", o.toString()).apply()
     }
@@ -777,7 +801,8 @@ class ThemeManager(context: Context) {
                     val image = j.optString("image").ifEmpty { null }?.takeIf { File(peerBgDir, it).exists() }
                     val video = j.optString("video").ifEmpty { null }?.takeIf { File(peerBgDir, it).exists() }
                     if (mode in setOf("icons", "image", "video")) {
-                        val b = ProfileBg(mode, icon, image, video)
+                        val b = ProfileBg(mode, icon, image, video,
+                            clampBias(j.optDouble("fx", 0.0).toFloat()), clampBias(j.optDouble("fy", 0.0).toFloat()))
                         peerProfileBgs[id] = b
                         peerProfileBgSnap[id] = b
                     }

@@ -1,5 +1,7 @@
 package com.illusion.messenger.ui
 
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.OutlinedTextField
 import android.graphics.Bitmap
 import android.graphics.pdf.PdfRenderer
 import android.os.ParcelFileDescriptor
@@ -517,6 +519,91 @@ fun SendFilesDialog(files: List<Pair<File, String>>, initialTtlSec: Int = 0, onS
             }
         },
         confirmButton = { TextButton(onClick = { onSend(ttl) }) { Text(s["send"] + " (" + files.size + ")") } },
+        dismissButton = { TextButton(onClick = onCancel) { Text(s["cancel"]) } }
+    )
+}
+
+/** Предпросмотр одного или сразу нескольких фото перед отправкой: слайд-шоу (листание свайпом,
+ *  точки-индикаторы, лента миниатюр, тап — на весь экран) и общая подпись к фото.
+ *  Подпись прикладывается к первому фото пачки. */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun SendPhotosDialog(photos: List<File>, onSend: (caption: String) -> Unit, onCancel: () -> Unit) {
+    val s = LocalStrings.current
+    val t = LocalAppTheme.current
+    var caption by remember { mutableStateOf("") }
+    val pager = rememberPagerState(pageCount = { photos.size })
+    val pagerScope = rememberCoroutineScope()
+    var viewing by remember { mutableStateOf<File?>(null) }
+    viewing?.let { vf -> PhotoViewer(vf) { viewing = null } }
+    val many = photos.size > 1
+    AlertDialog(
+        onDismissRequest = onCancel,
+        title = { Text(s["photo_send_title"] + if (many) " (" + photos.size + ")" else "") },
+        text = {
+            Column {
+                Box(Modifier.fillMaxWidth()) {
+                    HorizontalPager(
+                        state = pager,
+                        pageSpacing = 12.dp,
+                        modifier = Modifier.fillMaxWidth().height(300.dp)
+                    ) { page ->
+                        val f = photos[page]
+                        val off = kotlin.math.abs((pager.currentPage - page) + pager.currentPageOffsetFraction).coerceIn(0f, 1f)
+                        val img by produceState<ImageBitmap?>(null, f.absolutePath) {
+                            value = withContext(Dispatchers.IO) { Images.load(f, 1280) }
+                        }
+                        Box(Modifier.fillMaxSize()
+                            .graphicsLayer { val k = 1f - 0.08f * off; scaleX = k; scaleY = k; alpha = 1f - 0.4f * off }
+                            .clip(RoundedCornerShape(16.dp)).background(Color.Black)
+                            .clickable { viewing = f },
+                            contentAlignment = Alignment.Center) {
+                            val im = img
+                            if (im != null) Image(im, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+                            else CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp, color = Color(t.accent))
+                        }
+                    }
+                    if (many) Text("${pager.currentPage + 1} / ${photos.size}", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.align(Alignment.TopEnd).padding(8.dp).clip(RoundedCornerShape(10.dp))
+                            .background(Color.Black.copy(alpha = 0.55f)).padding(horizontal = 8.dp, vertical = 2.dp))
+                }
+                if (many) {
+                    Spacer(Modifier.height(8.dp))
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
+                        val maxDots = minOf(photos.size, 12)
+                        repeat(maxDots) { i ->
+                            val active = i == pager.currentPage.coerceAtMost(maxDots - 1)
+                            val w by androidx.compose.animation.core.animateDpAsState(if (active) 18.dp else 6.dp, label = "photoDot")
+                            Box(Modifier.padding(horizontal = 2.dp).height(6.dp).width(w).clip(CircleShape)
+                                .background(if (active) Color(t.accent) else Color(t.secondary).copy(alpha = 0.4f)))
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        photos.forEachIndexed { i, f ->
+                            val sel = i == pager.currentPage
+                            Box(Modifier.size(46.dp).clip(RoundedCornerShape(10.dp)).background(Color(t.bubbleIn))
+                                .then(if (sel) Modifier.border(2.dp, Color(t.accent), RoundedCornerShape(10.dp)) else Modifier)
+                                .clickable { pagerScope.launch { pager.animateScrollToPage(i) } }) {
+                                val thumb by produceState<ImageBitmap?>(null, f.absolutePath) {
+                                    value = withContext(Dispatchers.IO) { Images.load(f, 160) }
+                                }
+                                thumb?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
+                            }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                OutlinedTextField(
+                    value = caption,
+                    onValueChange = { caption = it.take(4000) },
+                    placeholder = { Text(s["photo_caption_hint"]) },
+                    maxLines = 4,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        },
+        confirmButton = { TextButton(onClick = { onSend(caption.trim()) }) { Text(s["send"] + if (many) " (" + photos.size + ")" else "") } },
         dismissButton = { TextButton(onClick = onCancel) { Text(s["cancel"]) } }
     )
 }

@@ -1,5 +1,10 @@
 package com.illusion.messenger.ui
 
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.ui.BiasAlignment
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -177,11 +182,11 @@ fun ProfileBackdrop(id: String, modifier: Modifier = Modifier, content: @Composa
                 // Без remember(): как Avatars.image() — themes.profileBgImage() сам читает profileBgVersion[id]
                 // и подписывает эту композицию, поэтому картинка обновляется сразу после выбора новой.
                 val img = themes.profileBgImage(id)
-                if (img != null) Image(img, null, contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize())
+                if (img != null) Image(img, null, contentScale = ContentScale.Crop, alignment = BiasAlignment(bg.fx, bg.fy), modifier = Modifier.matchParentSize())
             }
             "video" -> {
                 val file = themes.profileBgVideoFile(id)
-                if (file != null) key(file.absolutePath) { InlineVideoPreview(file, Modifier.matchParentSize()) }
+                if (file != null) key(file.absolutePath) { InlineVideoPreview(file, Modifier.matchParentSize(), bg.fx, bg.fy) }
             }
         }
         content()
@@ -260,11 +265,11 @@ fun PeerDecorationDialog(id: String, onDismiss: () -> Unit) {
                             "icons" -> if (bg.icon != null) IconPatternBg(bg.icon, Modifier.matchParentSize())
                             "image" -> {
                                 val img = themes.peerProfileBgImageOnly(id)
-                                if (img != null) Image(img, null, contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize())
+                                if (img != null) Image(img, null, contentScale = ContentScale.Crop, alignment = BiasAlignment(bg.fx, bg.fy), modifier = Modifier.matchParentSize())
                             }
                             "video" -> {
                                 val file = themes.peerProfileBgVideoFileOnly(id)
-                                if (file != null) key(file.absolutePath) { InlineVideoPreview(file, Modifier.matchParentSize()) }
+                                if (file != null) key(file.absolutePath) { InlineVideoPreview(file, Modifier.matchParentSize(), bg.fx, bg.fy) }
                             }
                         }
                     }
@@ -349,11 +354,13 @@ fun ProfileBgPickerDialog(id: String, onDismiss: () -> Unit) {
     val t = LocalAppTheme.current
     val scope = rememberCoroutineScope()
     var pickingIcon by remember { mutableStateOf(false) }
+    // После выбора картинки/видео сразу предлагаем подвинуть видимую часть, чтобы нужное не обрезалось.
+    var positioning by remember { mutableStateOf(false) }
 
     val pickImage = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri: Uri? ->
         if (uri != null) scope.launch {
             val b = withContext(Dispatchers.IO) { Images.compressPhoto(ctx, uri, 1280) }
-            if (b != null) { themes.setProfileBgImage(id, b); onDismiss() } else toast(ctx, s["photo_failed"])
+            if (b != null) { themes.setProfileBgImage(id, b); positioning = true } else toast(ctx, s["photo_failed"])
         }
     }
     val pickVideo = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
@@ -371,8 +378,13 @@ fun ProfileBgPickerDialog(id: String, onDismiss: () -> Unit) {
                     }
                 }.getOrNull()
             }
-            if (bytes != null) { themes.setProfileBgVideo(id, bytes); onDismiss() } else toast(ctx, s["pbg_video_too_big"])
+            if (bytes != null) { themes.setProfileBgVideo(id, bytes); positioning = true } else toast(ctx, s["pbg_video_too_big"])
         }
+    }
+
+    if (positioning) {
+        ProfileBgPositionDialog(id) { positioning = false; onDismiss() }
+        return
     }
 
     if (pickingIcon) {
@@ -406,8 +418,61 @@ fun ProfileBgPickerDialog(id: String, onDismiss: () -> Unit) {
                 PickerRow(Ic.EmojiEmotions, s["pbg_icons"]) { pickingIcon = true }
                 PickerRow(Ic.Photo, s["pbg_image"]) { pickImage.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
                 PickerRow(Ic.Videocam, s["pbg_video"]) { pickVideo.launch(arrayOf("video/*")) }
+                if (themes.profileBgs[id]?.mode.let { it == "image" || it == "video" })
+                    PickerRow(Ic.Photo, s["pbg_position"]) { positioning = true }
             }
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text(s["close"]) } }
+    )
+}
+
+/** Перетаскивание видимой части картинки/видео фона профиля: пальцем двигаете кадр в рамке
+ *  (вверх/вниз/влево/вправо), чтобы в шапку попала нужная часть, а не обрезанная середина. */
+@Composable
+fun ProfileBgPositionDialog(id: String, onDone: () -> Unit) {
+    val themes = IllusionApp.instance.themes
+    val s = LocalStrings.current
+    val t = LocalAppTheme.current
+    val bg = themes.profileBgFor(id)
+    var fx by remember { mutableFloatStateOf(bg.fx) }
+    var fy by remember { mutableFloatStateOf(bg.fy) }
+    var boxW by remember { mutableFloatStateOf(1f) }
+    var boxH by remember { mutableFloatStateOf(1f) }
+    fun save() { themes.setProfileBgPosition(id, fx, fy); onDone() }
+    AlertDialog(
+        onDismissRequest = { save() },
+        title = { Text(s["pbg_position"]) },
+        text = {
+            Column {
+                Text(s["pbg_position_hint"], color = Color(t.secondary), fontSize = 12.sp, modifier = Modifier.padding(bottom = 10.dp))
+                Box(
+                    Modifier.fillMaxWidth().height(200.dp).clip(RoundedCornerShape(16.dp)).background(Color(t.primary))
+                        .onSizeChanged { boxW = it.width.toFloat().coerceAtLeast(1f); boxH = it.height.toFloat().coerceAtLeast(1f) }
+                        .pointerInput(Unit) {
+                            detectDragGestures { change, drag ->
+                                change.consume()
+                                // Тянете кадр вправо — открывается его левая часть, и наоборот.
+                                fx = (fx - drag.x * 2f / boxW).coerceIn(-1f, 1f)
+                                fy = (fy - drag.y * 2f / boxH).coerceIn(-1f, 1f)
+                            }
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    when (bg.mode) {
+                        "image" -> {
+                            val img = themes.profileBgImage(id)
+                            if (img != null) Image(img, null, contentScale = ContentScale.Crop, alignment = BiasAlignment(fx, fy), modifier = Modifier.matchParentSize())
+                        }
+                        "video" -> {
+                            val file = themes.profileBgVideoFile(id)
+                            if (file != null) key(file.absolutePath) { InlineVideoPreview(file, Modifier.matchParentSize(), fx, fy) }
+                        }
+                    }
+                    Text("\u2725", color = Color.White.copy(alpha = 0.75f), fontSize = 28.sp)
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = { save() }) { Text(s["save"]) } },
+        dismissButton = { TextButton(onClick = { fx = 0f; fy = 0f }) { Text(s["pbg_position_reset"]) } }
     )
 }

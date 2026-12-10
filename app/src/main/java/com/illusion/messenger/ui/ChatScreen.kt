@@ -579,9 +579,44 @@ private fun ChatScreenBody(nav: Nav, peerId: String) {
         }
     }
 
-    // Несколько фото выбираются и отправляются одно за другим, как и один.
+    // Одно или несколько фото: сначала сжимаются во временные файлы и показываются в одном
+    // предпросмотре-слайд-шоу с подписью, и только по кнопке «Отправить» уходят все сразу.
+    var pendingPhotos by remember { mutableStateOf<List<File>>(emptyList()) }
+    var stagingPhotos by remember { mutableStateOf(false) }
     val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(20)) { uris ->
-        uris.forEach { sendPhotoUri(it) }
+        if (uris.isEmpty() || stagingPhotos || pendingPhotos.isNotEmpty()) return@rememberLauncherForActivityResult
+        stagingPhotos = true
+        scope.launch {
+            val staged = withContext(Dispatchers.IO) {
+                val dir = File(ctx.cacheDir, "outgoing_photos").apply { mkdirs() }
+                uris.mapIndexedNotNull { i, uri ->
+                    Images.compressPhoto(ctx, uri)?.let { b ->
+                        runCatching { File(dir, "${System.currentTimeMillis()}_$i.jpg").also { it.writeBytes(b) } }.getOrNull()
+                    }
+                }
+            }
+            stagingPhotos = false
+            if (staged.size < uris.size) toast(ctx, s["photo_failed"])
+            if (staged.isNotEmpty()) pendingPhotos = staged
+        }
+    }
+    if (pendingPhotos.isNotEmpty()) {
+        val batch = pendingPhotos
+        SendPhotosDialog(batch,
+            onSend = { caption ->
+                pendingPhotos = emptyList()
+                val reply = takeReply()
+                scope.launch {
+                    batch.forEachIndexed { i, f ->
+                        val name = withContext(Dispatchers.IO) {
+                            runCatching { store.saveMedia(f.readBytes(), "jpg") }.getOrNull().also { f.delete() }
+                        }
+                        if (name == null) toast(ctx, s["photo_failed"])
+                        else node.send(peerId, MsgKind.PHOTO, if (i == 0) caption else "", name, replyTo = if (i == 0) reply else null)
+                    }
+                }
+            },
+            onCancel = { batch.forEach { it.delete() }; pendingPhotos = emptyList() })
     }
     // Выбранные файлы (один или сразу несколько) копируются во временную папку и показываются
     // в ОДНОМ общем диалоге — отправляются все вместе одной пачкой по одной кнопке, с одним общим
@@ -1656,6 +1691,10 @@ fun MessageBubble(m: ChatMessage, nameOf: (ChatMessage) -> String, showSender: B
                                             scaleX = burstScale.value; scaleY = burstScale.value; alpha = burstAlpha.value
                                         })
                                     }
+                                }
+                                // Подпись к фото (если отправитель её добавил) — под самой картинкой.
+                                if (m.text.isNotBlank()) Box(Modifier.widthIn(max = 280.dp).padding(start = 6.dp, end = 6.dp, top = 4.dp)) {
+                                    EmojiText(m.text, Color(t.text))
                                 }
                             }
                             MsgKind.FILE -> Box(Modifier.align(Alignment.Start)) { FileBubbleContent(file, m.fileName) }

@@ -271,25 +271,11 @@ fun ProfileScreen(nav: Nav) {
                     if (node.relay.status == "online") s["relay_online"] else s["tab_profile_local"],
                     color = Color.White.copy(alpha = 0.75f), fontSize = 13.sp
                 )
-        // Отступ, чтобы "Мой ID для связи через интернет" не прилегал к фону профиля
-        // (цвету/обоям, которые задаёт сам пользователь), а был явно отделён от шапки.
+        // Отступ под шапкой профиля (ID для связи через интернет теперь только в Настройках).
         Spacer(Modifier.height(18.dp))
             }
             }
         }
-
-        SectionHeader(s["my_id"])
-        Row(
-            Modifier.padding(horizontal = 16.dp).fillMaxWidth().clip(RoundedCornerShape(14.dp))
-                .background(Color(t.bubbleIn)).padding(start = 14.dp, top = 6.dp, bottom = 6.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(store.myId, fontFamily = FontFamily.Monospace, fontSize = 13.sp, color = Color(t.text), modifier = Modifier.weight(1f))
-            IconButton(onClick = { copyToClipboard(ctx, store.myId); toast(ctx, s["copied"]) }) {
-                Icon(Ic.ContentCopy, null, tint = Color(t.accent))
-            }
-        }
-        Text(s["my_id_hint"], color = Color(t.secondary), fontSize = 13.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
 
         SectionHeader(s["network"])
         SettingsItem(Ic.Wifi, s["my_address"],

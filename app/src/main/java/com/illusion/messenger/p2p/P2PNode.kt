@@ -532,6 +532,8 @@ class P2PNode(private val context: Context, private val store: Store, private va
             .put("icon", b?.icon ?: "")
             .put("image", if (img == null) "" else b64(img))
             .put("video", if (vid == null) "" else b64(vid))
+            .put("fx", (b?.fx ?: 0f).toDouble())
+            .put("fy", (b?.fy ?: 0f).toDouble())
     }
     /** Свой фон профиля изменился — сообщаем всем, кто сейчас на связи. */
     fun broadcastProfileBg() {
@@ -1191,7 +1193,8 @@ class P2PNode(private val context: Context, private val store: Store, private va
                     val vidB64 = m.optString("video")
                     val img = if (imgB64.isNotEmpty() && imgB64.length <= 3 * 1024 * 1024 * 4 / 3 + 16) tryUnb64(imgB64) else null
                     val vid = if (vidB64.isNotEmpty() && vidB64.length <= 8 * 1024 * 1024 * 4 / 3 + 16) tryUnb64(vidB64) else null
-                    themes.receivePeerProfileBg(pid, mode, icon, img, vid)
+                    themes.receivePeerProfileBg(pid, mode, icon, img, vid,
+                        m.optDouble("fx", 0.0).toFloat(), m.optDouble("fy", 0.0).toFloat())
                 }
                 else -> if (t.startsWith("call")) callHandler?.invoke(pid, m)
             }

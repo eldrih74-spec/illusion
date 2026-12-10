@@ -1,5 +1,6 @@
 package com.illusion.messenger.ui
 
+import androidx.compose.ui.text.font.FontFamily
 import com.illusion.messenger.ui.icons.Ic
 import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -119,6 +120,20 @@ fun SettingsScreen(nav: Nav) {
                     Text("ID: ${store.myId.take(8)}", color = Color.White.copy(alpha = 0.7f), fontSize = 13.sp)
                 }
             }
+
+            // «Мой ID для связи через интернет» — полный ID с копированием (из профиля убран, живёт только здесь).
+            SectionHeader(s["my_id"])
+            Row(
+                Modifier.padding(horizontal = 16.dp).fillMaxWidth().clip(RoundedCornerShape(14.dp))
+                    .background(Color(t.bubbleIn)).padding(start = 14.dp, top = 6.dp, bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(store.myId, fontFamily = FontFamily.Monospace, fontSize = 13.sp, color = Color(t.text), modifier = Modifier.weight(1f))
+                IconButton(onClick = { copyToClipboard(ctx, store.myId); toast(ctx, s["copied"]) }) {
+                    Icon(Ic.ContentCopy, null, tint = Color(t.accent))
+                }
+            }
+            Text(s["my_id_hint"], color = Color(t.secondary), fontSize = 13.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
 
             Spacer(Modifier.height(12.dp))
             SettingsCard {

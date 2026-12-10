@@ -1,5 +1,6 @@
 package com.illusion.messenger.ui
 
+import androidx.compose.ui.BiasAlignment
 import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.Context
@@ -90,11 +91,15 @@ fun StickerImage(file: File, modifier: Modifier, maxPx: Int = 512) {
 }
 
 /** Обрезка видео "по центру" (как CENTER_CROP), чтобы заполнить всю область миниатюры. */
-private fun centerCropMedia(v: TextureView, vw: Int, vh: Int) {
+/** Обрезка видео «по заполнению», как ContentScale.Crop. ax/ay (-1..1) — какая часть кадра
+ *  остаётся видна: -1 — левый/верхний край, 0 — центр, 1 — правый/нижний (как BiasAlignment). */
+private fun centerCropMedia(v: TextureView, vw: Int, vh: Int, ax: Float = 0f, ay: Float = 0f) {
     if (vw <= 0 || vh <= 0 || v.width == 0 || v.height == 0) return
     val viewW = v.width.toFloat(); val viewH = v.height.toFloat()
     val scale = maxOf(viewW / vw, viewH / vh)
-    v.setTransform(Matrix().apply { setScale(vw * scale / viewW, vh * scale / viewH, viewW / 2f, viewH / 2f) })
+    val px = viewW * (ax.coerceIn(-1f, 1f) + 1f) / 2f
+    val py = viewH * (ay.coerceIn(-1f, 1f) + 1f) / 2f
+    v.setTransform(Matrix().apply { setScale(vw * scale / viewW, vh * scale / viewH, px, py) })
 }
 
 class VideoPlaybackController {
@@ -109,6 +114,9 @@ private class SafeVideoHolder {
     var surface: Surface? = null
     var videoW = 0
     var videoH = 0
+    var view: TextureView? = null
+    var ax = 0f
+    var ay = 0f
 }
 
 /**
@@ -128,9 +136,17 @@ fun SafeVideoSurface(
     onPrepared: (durationMs: Long) -> Unit = {},
     onProgress: (posMs: Long, durationMs: Long) -> Unit = { _, _ -> },
     onCompletion: () -> Unit = {},
-    onError: () -> Unit = {}
+    onError: () -> Unit = {},
+    alignX: Float = 0f,
+    alignY: Float = 0f
 ) {
     val holder = remember(file.absolutePath) { SafeVideoHolder() }
+    holder.ax = alignX; holder.ay = alignY
+    // Смена видимой части кадра (перетаскивание фона) — сразу пересчитываем обрезку.
+    LaunchedEffect(holder, alignX, alignY) {
+        val v = holder.view
+        if (v != null && holder.videoW > 0 && holder.videoH > 0) centerCropMedia(v, holder.videoW, holder.videoH, alignX, alignY)
+    }
     DisposableEffect(holder, controller) {
         if (controller != null) {
             controller.seekFn = { ms ->
@@ -176,6 +192,7 @@ fun SafeVideoSurface(
     AndroidView(modifier = modifier, factory = { c ->
         TextureView(c).apply {
             val view = this
+            holder.view = view
             surfaceTextureListener = object : TextureView.SurfaceTextureListener {
                 override fun onSurfaceTextureAvailable(st: SurfaceTexture, w: Int, h: Int) {
                     if (holder.released || !file.exists()) { onError(); return }
@@ -192,7 +209,7 @@ fun SafeVideoSurface(
                         holder.player.setOnVideoSizeChangedListener { _, vw, vh ->
                             holder.videoW = vw
                             holder.videoH = vh
-                            centerCropMedia(view, vw, vh)
+                            centerCropMedia(view, vw, vh, holder.ax, holder.ay)
                         }
                         holder.player.setOnPreparedListener { mp ->
                             if (holder.released) return@setOnPreparedListener
@@ -211,7 +228,7 @@ fun SafeVideoSurface(
                     }
                 }
                 override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) {
-                    if (holder.videoW > 0 && holder.videoH > 0) centerCropMedia(view, holder.videoW, holder.videoH)
+                    if (holder.videoW > 0 && holder.videoH > 0) centerCropMedia(view, holder.videoW, holder.videoH, holder.ax, holder.ay)
                 }
                 override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
                     holder.prepared = false
@@ -231,11 +248,11 @@ fun SafeVideoSurface(
  *  в диалоге отправки файла) — видео «двигается» уже в самом предпросмотре, без отдельного
  *  открытия на весь экран. Если проигрывание не удалось — показывается статичный кадр. */
 @Composable
-fun InlineVideoPreview(file: File, modifier: Modifier = Modifier) {
+fun InlineVideoPreview(file: File, modifier: Modifier = Modifier, alignX: Float = 0f, alignY: Float = 0f) {
     var failed by remember(file.absolutePath) { mutableStateOf(false) }
     if (failed) {
         val thumb = remember(file.absolutePath) { Images.videoThumb(file) }
-        Box(modifier) { thumb?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) } }
+        Box(modifier) { thumb?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, alignment = BiasAlignment(alignX, alignY)) } }
         return
     }
     SafeVideoSurface(
@@ -244,7 +261,9 @@ fun InlineVideoPreview(file: File, modifier: Modifier = Modifier) {
         looping = true,
         muted = true,
         playing = true,
-        onError = { failed = true }
+        onError = { failed = true },
+        alignX = alignX,
+        alignY = alignY
     )
 }
 
