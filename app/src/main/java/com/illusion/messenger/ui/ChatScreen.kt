@@ -1001,7 +1001,9 @@ private fun ChatScreenBody(nav: Nav, peerId: String) {
                                 Box(Modifier.weight(1f)) {
                                     // Переключение между строкой записи и обычным полем ввода — плавным
                                     // кросс-фейдом, а не мгновенной подменой содержимого.
-                                    Crossfade(targetState = recording, animationSpec = tween(220), label = "input_row") { rec ->
+                                    // Без Crossfade: во время затухания старое поле ввода оставалось в композиции уже
+                                    // отсоединённым, и Compose падал с NPE в LegacyCursorAnchorInfoController.
+                                    run { val rec = recording
                                     if (rec) {
                                         // Полоска записи: красная точка, время, подсказка или «Отмена»
                                         val blink by rememberInfiniteTransition(label = "rec").animateFloat(
