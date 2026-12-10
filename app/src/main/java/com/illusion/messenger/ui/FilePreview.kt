@@ -6,6 +6,10 @@ import android.os.ParcelFileDescriptor
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.border
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTransformGestures
@@ -423,7 +427,10 @@ fun SendFileDialog(file: File, name: String, initialTtlSec: Int = 0, onSend: (tt
 }
 
 /** Общий диалог отправки сразу нескольких файлов одной пачкой (один таймер на всю пачку).
- *  Для одного файла показывает тот же крупный предпросмотр, что и раньше. */
+ *  Для одного файла показывает тот же крупный предпросмотр, что и раньше.
+ *  Для нескольких — карусель: свайп между файлами, счётчик «N / M», точки-индикаторы,
+ *  лента миниатюр снизу (тап — перейти к файлу), тап по самому файлу — просмотр на весь экран. */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun SendFilesDialog(files: List<Pair<File, String>>, initialTtlSec: Int = 0, onSend: (ttlSec: Int) -> Unit, onCancel: () -> Unit) {
     if (files.size == 1) {
@@ -433,15 +440,68 @@ fun SendFilesDialog(files: List<Pair<File, String>>, initialTtlSec: Int = 0, onS
     val s = LocalStrings.current
     val t = LocalAppTheme.current
     var ttl by remember { mutableStateOf(if (initialTtlSec in FILE_TIMER_OPTIONS.map { it.first }) initialTtlSec else 0) }
+    val pager = rememberPagerState(pageCount = { files.size })
+    val pagerScope = rememberCoroutineScope()
+    var viewing by remember { mutableStateOf<Pair<File, String>?>(null) }
+    viewing?.let { (vf, vn) -> FileViewer(vf, vn) { viewing = null } }
     AlertDialog(
         onDismissRequest = onCancel,
         title = { Text(s["file_send_title"] + " (" + files.size + ")") },
         text = {
             Column {
-                Column(Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState())) {
-                    files.forEach { (f, name) ->
-                        Box(Modifier.fillMaxWidth().padding(vertical = 3.dp).clip(RoundedCornerShape(14.dp))
-                            .background(Color(t.bubbleOut)).padding(8.dp)) { FileBubbleContent(f, name) }
+                Box(Modifier.fillMaxWidth()) {
+                    HorizontalPager(
+                        state = pager,
+                        pageSpacing = 12.dp,
+                        modifier = Modifier.fillMaxWidth().height(300.dp)
+                    ) { page ->
+                        val (f, name) = files[page]
+                        // Соседние карточки чуть меньше и бледнее — ощущение «колоды» при листании.
+                        val off = kotlin.math.abs((pager.currentPage - page) + pager.currentPageOffsetFraction).coerceIn(0f, 1f)
+                        Box(Modifier.fillMaxSize()
+                            .graphicsLayer { val k = 1f - 0.08f * off; scaleX = k; scaleY = k; alpha = 1f - 0.4f * off }
+                            .clip(RoundedCornerShape(16.dp)).background(Color(t.bubbleOut))
+                            .clickable { viewing = f to name }
+                            .padding(10.dp), contentAlignment = Alignment.Center) {
+                            Column(Modifier.verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally) {
+                                FileBubbleContent(f, name)
+                                Spacer(Modifier.height(4.dp))
+                                Text(name, color = Color(t.secondary), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
+                    // Счётчик «текущий / всего» поверх карусели
+                    Text("${pager.currentPage + 1} / ${files.size}", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.align(Alignment.TopEnd).padding(8.dp).clip(RoundedCornerShape(10.dp))
+                            .background(Color.Black.copy(alpha = 0.55f)).padding(horizontal = 8.dp, vertical = 2.dp))
+                }
+                Spacer(Modifier.height(8.dp))
+                // Точки-индикаторы: активная — вытянутая «таблетка» акцентного цвета.
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
+                    val maxDots = minOf(files.size, 12)
+                    repeat(maxDots) { i ->
+                        val active = i == pager.currentPage.coerceAtMost(maxDots - 1)
+                        val w by androidx.compose.animation.core.animateDpAsState(if (active) 18.dp else 6.dp, label = "dot")
+                        Box(Modifier.padding(horizontal = 2.dp).height(6.dp).width(w).clip(CircleShape)
+                            .background(if (active) Color(t.accent) else Color(t.secondary).copy(alpha = 0.4f)))
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                // Лента миниатюр: тап по миниатюре — плавный переход к этому файлу.
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    files.forEachIndexed { i, (f, name) ->
+                        val sel = i == pager.currentPage
+                        Box(Modifier.size(46.dp).clip(RoundedCornerShape(10.dp))
+                            .background(kindColor(fileKind(name), t.accent))
+                            .then(if (sel) Modifier.border(2.dp, Color(t.accent), RoundedCornerShape(10.dp)) else Modifier)
+                            .clickable { pagerScope.launch { pager.animateScrollToPage(i) } },
+                            contentAlignment = Alignment.Center) {
+                            val kind = fileKind(name)
+                            val thumb = if (kind == FileKind.IMAGE) remember(f.absolutePath) { Images.load(f, 160) } else null
+                            if (thumb != null) Image(thumb, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                            else Text(name.substringAfterLast('.', "").uppercase().take(4).ifEmpty { "FILE" },
+                                color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                        }
                     }
                 }
                 Spacer(Modifier.height(10.dp))
