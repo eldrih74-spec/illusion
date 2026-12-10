@@ -421,3 +421,42 @@ fun SendFileDialog(file: File, name: String, initialTtlSec: Int = 0, onSend: (tt
         dismissButton = { TextButton(onClick = onCancel) { Text(s["cancel"]) } }
     )
 }
+
+/** Общий диалог отправки сразу нескольких файлов одной пачкой (один таймер на всю пачку).
+ *  Для одного файла показывает тот же крупный предпросмотр, что и раньше. */
+@Composable
+fun SendFilesDialog(files: List<Pair<File, String>>, initialTtlSec: Int = 0, onSend: (ttlSec: Int) -> Unit, onCancel: () -> Unit) {
+    if (files.size == 1) {
+        SendFileDialog(files[0].first, files[0].second, initialTtlSec, onSend, onCancel)
+        return
+    }
+    val s = LocalStrings.current
+    val t = LocalAppTheme.current
+    var ttl by remember { mutableStateOf(if (initialTtlSec in FILE_TIMER_OPTIONS.map { it.first }) initialTtlSec else 0) }
+    AlertDialog(
+        onDismissRequest = onCancel,
+        title = { Text(s["file_send_title"] + " (" + files.size + ")") },
+        text = {
+            Column {
+                Column(Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState())) {
+                    files.forEach { (f, name) ->
+                        Box(Modifier.fillMaxWidth().padding(vertical = 3.dp).clip(RoundedCornerShape(14.dp))
+                            .background(Color(t.bubbleOut)).padding(8.dp)) { FileBubbleContent(f, name) }
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                Text(s["disappearing_file"], color = Color(t.secondary), fontSize = 13.sp)
+                Column {
+                    FILE_TIMER_OPTIONS.forEach { (sec, label) ->
+                        Row(Modifier.fillMaxWidth().clickable { ttl = sec }, verticalAlignment = Alignment.CenterVertically) {
+                            RadioButton(selected = ttl == sec, onClick = { ttl = sec })
+                            Text(s[label], fontSize = 13.sp)
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = { onSend(ttl) }) { Text(s["send"] + " (" + files.size + ")") } },
+        dismissButton = { TextButton(onClick = onCancel) { Text(s["cancel"]) } }
+    )
+}

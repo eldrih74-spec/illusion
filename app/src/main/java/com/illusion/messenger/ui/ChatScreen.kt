@@ -583,54 +583,50 @@ private fun ChatScreenBody(nav: Nav, peerId: String) {
     val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(20)) { uris ->
         uris.forEach { sendPhotoUri(it) }
     }
-    // Файл сначала копируется во временную папку и показывается в предпросмотре; отправляется по кнопке
-    var pendingFile by remember { mutableStateOf<Pair<File, String>?>(null) }
-    // Когда выбрано сразу несколько файлов, они дожидаются своей очереди здесь — диалог отправки
-    // (с выбором таймера исчезновения) показывается по одному, следующий подхватывается автоматически,
-    // как только текущий файл отправлен или отменён.
-    var pendingFileQueue by remember { mutableStateOf<List<android.net.Uri>>(emptyList()) }
-    fun stageFile(uri: android.net.Uri) {
+    // Выбранные файлы (один или сразу несколько) копируются во временную папку и показываются
+    // в ОДНОМ общем диалоге — отправляются все вместе одной пачкой по одной кнопке, с одним общим
+    // таймером исчезновения, а не по отдельному диалогу на каждый файл.
+    var pendingFiles by remember { mutableStateOf<List<Pair<File, String>>>(emptyList()) }
+    var stagingFiles by remember { mutableStateOf(false) }
+    val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        if (uris.isEmpty() || stagingFiles || pendingFiles.isNotEmpty()) return@rememberLauncherForActivityResult
+        stagingFiles = true
         scope.launch {
+            var tooLarge = 0
             val staged = withContext(Dispatchers.IO) {
-                val display = (Images.displayName(ctx, uri) ?: "file").replace('/', '_').replace('\\', '_').take(120)
-                val bytes = Images.readLimited(ctx, uri, P2PNode.MAX_MEDIA) ?: return@withContext null
                 val dir = File(ctx.cacheDir, "outgoing").apply { mkdirs() }
-                File(dir, "${System.currentTimeMillis()}_" + display.takeLast(60)).also { it.writeBytes(bytes) } to display
+                uris.mapIndexedNotNull { i, uri ->
+                    val display = (Images.displayName(ctx, uri) ?: "file").replace('/', '_').replace('\\', '_').take(120)
+                    val bytes = Images.readLimited(ctx, uri, P2PNode.MAX_MEDIA)
+                    if (bytes == null) { tooLarge++; null }
+                    else File(dir, "${System.currentTimeMillis()}_${i}_" + display.takeLast(60)).also { it.writeBytes(bytes) } to display
+                }
             }
-            if (staged == null) toast(ctx, s["file_too_large"]) else pendingFile = staged
+            stagingFiles = false
+            if (tooLarge > 0) toast(ctx, s["file_too_large"])
+            pendingFiles = staged
         }
     }
-    // Подхватывает следующий файл из очереди, только если текущий уже отправлен/отменён.
-    // ВАЖНО: вызывается только из конкретных точек (выбор файлов, onSend, onCancel), а не
-    // из LaunchedEffect по ключам (pendingFile, pendingFileQueue) — такой эффект сам себя
-    // перезапускал на каждом изменении очереди ДО того, как stageFile() успевал асинхронно
-    // выставить pendingFile, из-за чего запускалось сразу несколько параллельных стадирований
-    // файлов, которые гонялись за одной и той же переменной pendingFile — большая часть
-    // выбранных файлов терялась (перезатиралась), отправлялись только некоторые из них.
-    fun pumpFileQueue() {
-        if (pendingFile != null || pendingFileQueue.isEmpty()) return
-        val next = pendingFileQueue.first()
-        pendingFileQueue = pendingFileQueue.drop(1)
-        stageFile(next)
-    }
-    val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
-        if (uris.isNotEmpty()) { pendingFileQueue = pendingFileQueue + uris; pumpFileQueue() }
-    }
-    pendingFile?.let { (f, display) ->
-        SendFileDialog(f, display, initialTtlSec = group?.disappearSec ?: peer?.disappearSec ?: 0,
+    if (pendingFiles.isNotEmpty()) {
+        val batch = pendingFiles
+        SendFilesDialog(batch, initialTtlSec = group?.disappearSec ?: peer?.disappearSec ?: 0,
             onSend = { ttlSec ->
-                pendingFile = null
-                pumpFileQueue()
+                pendingFiles = emptyList()
                 val reply = takeReply()
                 scope.launch {
-                    val name = withContext(Dispatchers.IO) {
-                        runCatching { store.saveMedia(f.readBytes(), display.substringAfterLast('.', "bin")) }.getOrNull().also { f.delete() }
+                    // Отправляем всю пачку подряд, в том порядке, в котором файлы были выбраны;
+                    // ответ (reply) прикрепляется только к первому файлу пачки.
+                    batch.forEachIndexed { i, (f, display) ->
+                        val name = withContext(Dispatchers.IO) {
+                            runCatching { store.saveMedia(f.readBytes(), display.substringAfterLast('.', "bin")) }.getOrNull().also { f.delete() }
+                        }
+                        if (name == null) toast(ctx, s["file_too_large"])
+                        else node.send(peerId, MsgKind.FILE, "", name, fileName = display,
+                            replyTo = if (i == 0) reply else null, ttlOverride = ttlSec)
                     }
-                    if (name == null) toast(ctx, s["file_too_large"])
-                    else node.send(peerId, MsgKind.FILE, "", name, fileName = display, replyTo = reply, ttlOverride = ttlSec)
                 }
             },
-            onCancel = { f.delete(); pendingFile = null; pumpFileQueue() })
+            onCancel = { batch.forEach { it.first.delete() }; pendingFiles = emptyList() })
     }
 
     fun insert(str: String) {
