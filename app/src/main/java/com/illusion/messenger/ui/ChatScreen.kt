@@ -325,6 +325,9 @@ private fun ChatScreenBody(nav: Nav, peerId: String) {
     var viewer by remember { mutableStateOf<File?>(null) }
     // Признак, что открытое сейчас в viewer фото — исчезающее: тогда просмотр открывается с запретом скриншота.
     var viewerSecure by remember { mutableStateOf(false) }
+    // Если фото открыто из альбома — все фото альбома для листания свайпом и индекс открытого.
+    var viewerList by remember { mutableStateOf<List<File>>(emptyList()) }
+    var viewerStart by remember { mutableStateOf(0) }
     val recorder = remember { VoiceRecorder(ctx) }
     var recording by remember { mutableStateOf(false) }
     var recStart by remember { mutableLongStateOf(0L) }
@@ -697,6 +700,11 @@ private fun ChatScreenBody(nav: Nav, peerId: String) {
     Box(Modifier.fillMaxSize().background(Color(t.chatBg)).onGloballyPositioned { boxOrigin = it.boundsInRoot().topLeft }) {
         val menuBlur by animateDpAsState(if (menuFor != null) 14.dp else 0.dp, label = "menuBlur")
         val rev = remember(msgs) { msgs.asReversed() }
+        // Фото-альбомы: несколько фото, отправленных одной пачкой, показываются одной сеткой.
+        // Первое (самое раннее) фото — «голова» альбома, остальные в ленте скрыты.
+        val albumInfo = remember(msgs) { computePhotoAlbums(msgs) }
+        val albumHeads = albumInfo.first
+        val albumHidden = albumInfo.second
         val floatingDate by remember(rev, s) {
             derivedStateOf {
                 val topIdx = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: return@derivedStateOf null
@@ -753,10 +761,16 @@ private fun ChatScreenBody(nav: Nav, peerId: String) {
                     )
                 ) {
                     itemsIndexed(rev.distinctBy { it.id }, key = { _, m -> m.id }) { idx, m ->
+                        if (m.id in albumHidden) { Spacer(Modifier.height(0.dp)); return@itemsIndexed }
+                        val albumIds = albumHeads[m.id]?.map { it.id } ?: listOf(m.id)
                         val isSel = m.id in selected
                         val hl by animateFloatAsState(if (highlightId == m.id) 1f else 0f, tween(450), label = "hl")
                         val older = rev.getOrNull(idx + 1)
-                        val newer = rev.getOrNull(idx - 1)
+                        val newer = run {
+                            var j = idx - 1
+                            while (j >= 0 && rev[j].id in albumHidden) j--
+                            rev.getOrNull(j)
+                        }
                         val sameSender: (ChatMessage?) -> Boolean = { other ->
                             other != null &&
                                 m.kind != MsgKind.CALL && other.kind != MsgKind.CALL &&
@@ -787,14 +801,20 @@ private fun ChatScreenBody(nav: Nav, peerId: String) {
                                     onReply = { replyTo = m; editing = null; if (!panel) keyboard?.show() }) {
                                     MessageBubble(m, nameOf, showSender = isGroup,
                                         groupedAbove = groupedAbove, groupedBelow = groupedBelow,
+                                        album = albumHeads[m.id],
                                         onMenu = { row, bubble -> menuRow = row; menuBubble = bubble; menuFor = m },
-                                        onOpenPhoto = { f, sec -> viewer = f; viewerSecure = sec },
-                                        onLongPress = if (quickSelect) ({ haptic.performHapticFeedback(HapticFeedbackType.LongPress); if (!isSel) selected.add(m.id) }) else null,
+                                        onOpenPhoto = { f, sec ->
+                                            val files = albumHeads[m.id]?.mapNotNull { pm -> pm.file?.let { store.media(it) } } ?: emptyList()
+                                            viewerList = files
+                                            viewerStart = files.indexOfFirst { it.absolutePath == f.absolutePath }.coerceAtLeast(0)
+                                            viewer = f; viewerSecure = sec
+                                        },
+                                        onLongPress = if (quickSelect) ({ haptic.performHapticFeedback(HapticFeedbackType.LongPress); if (!isSel) selected.addAll(albumIds.filter { it !in selected }) }) else null,
                                         onJumpToReply = { id -> jumpTo(id) })
                                 }
                                 // В режиме выделения любое нажатие по строке — отметить / снять отметку
                                 if (selecting) Box(Modifier.matchParentSize().pointerInput(m.id) {
-                                    detectTapGestures(onTap = { if (m.id in selected) selected.remove(m.id) else selected.add(m.id) })
+                                    detectTapGestures(onTap = { if (m.id in selected) selected.removeAll(albumIds) else selected.addAll(albumIds.filter { it !in selected }) })
                                 })
                             }
                         }
@@ -1185,6 +1205,9 @@ private fun ChatScreenBody(nav: Nav, peerId: String) {
         // Стеклянное меню сообщения поверх размытого чата
         menuFor?.let { m ->
             val f = m.file
+            // Если меню открыто на фото-альбоме — удаление, пересылка и «Выбрать» применяются ко всем его фото.
+            val menuAlbum = remember(msgs, m.id) { computePhotoAlbums(msgs).first[m.id] }
+            val albumMsgs = menuAlbum ?: listOf(m)
             val canReply = group?.left != true && m.kind != MsgKind.CALL
             val statusText = when {
                 !m.outgoing -> s["st_received"]
@@ -1220,10 +1243,10 @@ private fun ChatScreenBody(nav: Nav, peerId: String) {
             ) else null
             // --- Удаление
             val deleteMenu = buildList {
-                add(MenuAction(Ic.Delete, s["delete_for_me"], s["delete_me_hint"], danger = true) { store.deleteMessage(m.id) })
+                add(MenuAction(Ic.Delete, s["delete_for_me"], s["delete_me_hint"], danger = true) { albumMsgs.forEach { store.deleteMessage(it.id) } })
                 if (m.kind != MsgKind.CALL && (!isGroup || m.outgoing))
                     add(MenuAction(Ic.Delete, s["delete_for_all"], if (isGroup) s["delete_all_hint_group"] else s["delete_all_hint"], danger = true) {
-                        node.deleteForAll(peerId, m.id)
+                        albumMsgs.forEach { node.deleteForAll(peerId, it.id) }
                     })
             }
             val groups = listOf(
@@ -1240,8 +1263,8 @@ private fun ChatScreenBody(nav: Nav, peerId: String) {
                     })
                 },
                 buildList {
-                    if (m.kind != MsgKind.CALL) add(MenuAction(Ic.Forward, s["forward"], s["forward_hint_menu"], tint = MenuColors.Share) { forwardList = listOf(m) })
-                    add(MenuAction(Ic.Check, s["select"], s["select_hint"], tint = MenuColors.Reply) { selected.add(m.id) })
+                    if (m.kind != MsgKind.CALL) add(MenuAction(Ic.Forward, s["forward"], s["forward_hint_menu"], tint = MenuColors.Share) { forwardList = albumMsgs })
+                    add(MenuAction(Ic.Check, s["select"], s["select_hint"], tint = MenuColors.Reply) { selected.addAll(albumMsgs.map { it.id }.filter { it !in selected }) })
                     if (m.kind != MsgKind.CALL && group?.left != true) {
                         val isPin = store.isPinned(peerId, m.id)
                         val forAllHint = if (isGroup) s["pin_all_hint_group"] else s["pin_all_hint"]
@@ -1276,7 +1299,7 @@ private fun ChatScreenBody(nav: Nav, peerId: String) {
                 onReact = { e -> node.react(peerId, m.id, if (m.reactions[store.myId] == e) null else e) },
                 groups = groups, onDismiss = { menuFor = null }
             ) {
-                MessageBubble(m, nameOf, showSender = isGroup, onMenu = { _, _ -> menuFor = null }, onOpenPhoto = { _, _ -> })
+                MessageBubble(m, nameOf, showSender = isGroup, album = menuAlbum, onMenu = { _, _ -> menuFor = null }, onOpenPhoto = { _, _ -> })
             }
         }
 
@@ -1309,7 +1332,11 @@ private fun ChatScreenBody(nav: Nav, peerId: String) {
         }
     }
 
-    viewer?.let { f -> PhotoViewer(f, secure = viewerSecure) { viewer = null; viewerSecure = false } }
+    viewer?.let { f ->
+        val close = { viewer = null; viewerSecure = false; viewerList = emptyList() }
+        if (viewerList.size > 1) PhotoGalleryViewer(viewerList, viewerStart, secure = viewerSecure, onDismiss = close)
+        else PhotoViewer(f, secure = viewerSecure, onDismiss = close)
+    }
 
     if (showInfo) {
         AlertDialog(
@@ -1549,6 +1576,7 @@ private fun Reactions(m: ChatMessage) {
 @Composable
 fun MessageBubble(m: ChatMessage, nameOf: (ChatMessage) -> String, showSender: Boolean,
                   groupedAbove: Boolean = false, groupedBelow: Boolean = false,
+                  album: List<ChatMessage>? = null,
                   onMenu: (row: Rect, bubble: Rect) -> Unit, onOpenPhoto: (File, Boolean) -> Unit, onLongPress: (() -> Unit)? = null,
                   onJumpToReply: (String) -> Unit = {}) {
     val t = LocalAppTheme.current
@@ -1670,6 +1698,10 @@ fun MessageBubble(m: ChatMessage, nameOf: (ChatMessage) -> String, showSender: B
                                 }
                             }
                             MsgKind.PHOTO -> {
+                                if (album != null && album.size > 1) PhotoAlbumGrid(album,
+                                    onOpen = { f, sec -> onOpenPhoto(f, sec) },
+                                    onLong = onLongPress ?: openMenuWithHaptic)
+                                else {
                                 val img by produceState<ImageBitmap?>(null, m.file) {
                                     value = withContext(Dispatchers.IO) { file?.let { Images.load(it, 1024) } }
                                 }
@@ -1692,6 +1724,7 @@ fun MessageBubble(m: ChatMessage, nameOf: (ChatMessage) -> String, showSender: B
                                         })
                                     }
                                 }
+                                }
                                 // Подпись к фото (если отправитель её добавил) — под самой картинкой.
                                 if (m.text.isNotBlank()) Box(Modifier.widthIn(max = 280.dp).padding(start = 6.dp, end = 6.dp, top = 4.dp)) {
                                     EmojiText(m.text, Color(t.text))
@@ -1706,6 +1739,77 @@ fun MessageBubble(m: ChatMessage, nameOf: (ChatMessage) -> String, showSender: B
                 }
                 if (m.outgoing) Box(mod.clip(shape).background(t.bubbleOutBrush())) { bubbleContent() }
                 else GlassSurface(state = null, shape = shape, modifier = mod, blur = 20.dp, tintColor = bubbleColor) { bubbleContent() }
+            }
+        }
+    }
+}
+
+/** Группирует подряд идущие фото от одного отправителя, отправленные одной пачкой
+ *  (с разницей не больше 4 секунд, подпись/ответ — только у первого), в альбомы до 10 фото.
+ *  Возвращает: id первого фото -> все фото альбома (по времени) и набор id остальных (скрытых в ленте). */
+private fun computePhotoAlbums(msgs: List<ChatMessage>): Pair<Map<String, List<ChatMessage>>, Set<String>> {
+    val heads = HashMap<String, List<ChatMessage>>()
+    val hidden = HashSet<String>()
+    var cur = ArrayList<ChatMessage>()
+    fun flush() {
+        if (cur.size > 1) { heads[cur[0].id] = cur.toList(); cur.drop(1).forEach { hidden.add(it.id) } }
+        cur = ArrayList()
+    }
+    for (m in msgs) {
+        val isPhoto = m.kind == MsgKind.PHOTO && m.file != null
+        val prev = cur.lastOrNull()
+        val joins = isPhoto && prev != null && cur.size < 10 &&
+            prev.peerId == m.peerId && prev.outgoing == m.outgoing &&
+            (m.outgoing || prev.sender == m.sender) &&
+            m.ts - prev.ts in 0L..4000L &&
+            m.text.isBlank() && m.replyTo == null && m.fwdFrom == null
+        if (joins) cur.add(m) else { flush(); if (isPhoto) cur.add(m) }
+    }
+    flush()
+    return heads to hidden
+}
+
+/** Раскладка альбома по рядам: 2 → [2], 3 → [1,2], 4 → [2,2], дальше ряды по 3 (без одиночки в конце). */
+private fun albumRows(n: Int): List<Int> = when (n) {
+    1 -> listOf(1); 2 -> listOf(2); 3 -> listOf(1, 2); 4 -> listOf(2, 2)
+    else -> {
+        val rows = ArrayList<Int>()
+        var left = n
+        while (left > 0) {
+            when {
+                left == 4 -> { rows += 2; rows += 2; left = 0 }
+                left <= 3 -> { rows += left; left = 0 }
+                else -> { rows += 3; left -= 3 }
+            }
+        }
+        rows
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun PhotoAlbumGrid(album: List<ChatMessage>, onOpen: (File, Boolean) -> Unit, onLong: () -> Unit) {
+    val store = IllusionApp.instance.store
+    val rows = remember(album.size) { albumRows(album.size) }
+    Column(Modifier.width(264.dp).clip(RoundedCornerShape(12.dp)), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        var start = 0
+        rows.forEach { cnt ->
+            val h = when (cnt) { 1 -> 180.dp; 2 -> 130.dp; else -> 87.dp }
+            val part = album.subList(start, start + cnt)
+            start += cnt
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                part.forEach { pm ->
+                    val f = pm.file?.let { store.media(it) }
+                    val img by produceState<ImageBitmap?>(null, pm.file) {
+                        value = withContext(Dispatchers.IO) { f?.let { Images.load(it, 512) } }
+                    }
+                    Box(Modifier.weight(1f).height(h).clip(RoundedCornerShape(4.dp))
+                        .combinedClickable(onClick = { if (f != null) onOpen(f, pm.expiresAt > 0) }, onLongClick = onLong)) {
+                        val loaded = img
+                        if (loaded != null) Image(loaded, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                        else ShimmerBox(Modifier.fillMaxSize())
+                    }
+                }
             }
         }
     }

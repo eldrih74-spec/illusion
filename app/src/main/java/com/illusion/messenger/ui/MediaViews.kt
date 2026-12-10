@@ -286,6 +286,47 @@ fun PhotoViewer(file: File, secure: Boolean = false, onDismiss: () -> Unit) {
     }
 }
 
+/** Полноэкранный просмотр нескольких фото (например, фото-альбома) с листанием свайпом.
+ *  Фото загружаются лениво — только видимая и соседние страницы. Тап — закрыть. */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+fun PhotoGalleryViewer(files: List<File>, start: Int, secure: Boolean = false, onDismiss: () -> Unit) {
+    if (files.size <= 1) { files.firstOrNull()?.let { PhotoViewer(it, secure, onDismiss) }; return }
+    if (secure) {
+        val lock = com.illusion.messenger.IllusionApp.instance.lock
+        DisposableEffect(Unit) {
+            lock.pushSecureView()
+            onDispose { lock.popSecureView() }
+        }
+    }
+    val pager = androidx.compose.foundation.pager.rememberPagerState(initialPage = start.coerceIn(0, files.lastIndex)) { files.size }
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Box(Modifier.fillMaxSize().background(Color.Black)) {
+            androidx.compose.foundation.pager.HorizontalPager(state = pager, modifier = Modifier.fillMaxSize(),
+                pageSpacing = 12.dp, beyondViewportPageCount = 1, key = { files[it].absolutePath }) { page ->
+                val f = files[page]
+                val img by androidx.compose.runtime.produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, f.absolutePath) {
+                    value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { Images.load(f, 2560) }
+                }
+                Box(Modifier.fillMaxSize().clickable(onClick = onDismiss), contentAlignment = Alignment.Center) {
+                    val loaded = img
+                    if (loaded != null) Image(loaded, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+                }
+            }
+            Text("${pager.currentPage + 1} / ${files.size}", color = Color.White, fontSize = 15.sp,
+                modifier = Modifier.align(Alignment.TopCenter).padding(top = 28.dp)
+                    .background(Color.Black.copy(alpha = 0.45f), androidx.compose.foundation.shape.RoundedCornerShape(12.dp))
+                    .padding(horizontal = 12.dp, vertical = 4.dp))
+            Row(Modifier.align(Alignment.BottomCenter).padding(bottom = 28.dp)) {
+                files.indices.forEach { i ->
+                    Box(Modifier.padding(horizontal = 3.dp).size(if (i == pager.currentPage) 8.dp else 6.dp)
+                        .background(Color.White.copy(alpha = if (i == pager.currentPage) 1f else 0.4f), androidx.compose.foundation.shape.CircleShape))
+                }
+            }
+        }
+    }
+}
+
 /** Открыть файл во внешнем приложении или поделиться им. */
 fun openMedia(ctx: Context, file: File, name: String?, share: Boolean) {
     val uri = runCatching { FileProvider.getUriForFile(ctx, ctx.packageName + ".files", file) }.getOrNull()
